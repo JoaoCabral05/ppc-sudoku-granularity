@@ -1,0 +1,14 @@
+# Large downloaded datasets (see data/README.md for sources)
+data/raw/
+
+# Generated
+target/
+results/
+data/pools/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
