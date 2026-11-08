@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -43,6 +44,16 @@ class PuzzleReaderTest {
     }
 
     @Test
+    void sampleDoesNotKeepFileOrder() throws IOException {
+        List<Puzzle> file = distinctPuzzles(50);
+        Path f = write("sorted.txt", file);
+        // k = n is the worst case: before shuffling, the sample was the file in file order.
+        List<Puzzle> sample = PuzzleReader.sampleLines(f, 50, 7);
+        assertEquals(new HashSet<>(file), new HashSet<>(sample));
+        assertNotEquals(file, sample);
+    }
+
+    @Test
     void everyPuzzleIsPickedWithEqualProbability() throws IOException {
         // Consecutive seeds on purpose: that is how repeated runs will be seeded.
         int n = 20, k = 5, runs = 4000;
@@ -55,6 +66,21 @@ class PuzzleReaderTest {
         double expected = (double) runs * k / n;
         for (Puzzle p : file) {
             assertEquals(expected, picked.getOrDefault(p, 0), expected * 0.12, p.toString());
+        }
+    }
+
+    @Test
+    void everyPuzzleIsEquallyLikelyToComeFirst() throws IOException {
+        int n = 10, runs = 5000;
+        List<Puzzle> file = distinctPuzzles(n);
+        Path f = write("first.txt", file);
+        Map<Puzzle, Integer> first = new HashMap<>();
+        for (int seed = 0; seed < runs; seed++) {
+            first.merge(PuzzleReader.sampleLines(f, n, seed).get(0), 1, Integer::sum);
+        }
+        double expected = (double) runs / n;
+        for (Puzzle p : file) {
+            assertEquals(expected, first.getOrDefault(p, 0), expected * 0.15, p.toString());
         }
     }
 

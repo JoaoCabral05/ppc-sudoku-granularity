@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.SplittableRandom;
 import java.util.function.Consumer;
@@ -57,7 +58,8 @@ public final class PuzzleReader {
      * A uniform random sample of {@code k} puzzles from a line file (all of them if the file has
      * fewer), using reservoir sampling (Algorithm R), so it works on huge files in one pass.
      *
-     * Same seed + same file = same sample in the same order (deterministic, for reproducibility).
+     * <p>The result is uniform in both membership and order: the file's own order (some datasets
+     * are sorted or grouped) never leaks into it. Same seed + same file = same list.
      *
      * <p>Uses {@link SplittableRandom}: {@code java.util.Random} gives correlated first values for
      * consecutive seeds, which would correlate the samples of repeated runs (seed = 1, 2, 3...).
@@ -75,6 +77,8 @@ public final class PuzzleReader {
                 if (j < k) reservoir.set((int) j, p);
             }
         });
+        // Unreplaced slots keep file order, which matters when k is a large fraction of the file.
+        Collections.shuffle(reservoir, rnd);
         return reservoir;
     }
 
