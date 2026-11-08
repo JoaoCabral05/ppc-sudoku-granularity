@@ -7,7 +7,10 @@ import pt.ulisboa.fc.ppc.sudoku.model.Puzzle;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -37,6 +40,22 @@ class PuzzleReaderTest {
         assertEquals(10, PuzzleReader.sampleLines(f, 10, 42).size());
         assertEquals(PuzzleReader.sampleLines(f, 10, 42), PuzzleReader.sampleLines(f, 10, 42));
         assertEquals(500, PuzzleReader.sampleLines(f, 1000, 1).size());
+    }
+
+    @Test
+    void everyPuzzleIsPickedWithEqualProbability() throws IOException {
+        // Consecutive seeds on purpose: that is how repeated runs will be seeded.
+        int n = 20, k = 5, runs = 4000;
+        List<Puzzle> file = distinctPuzzles(n);
+        Path f = write("fair.txt", file);
+        Map<Puzzle, Integer> picked = new HashMap<>();
+        for (int seed = 0; seed < runs; seed++) {
+            for (Puzzle p : PuzzleReader.sampleLines(f, k, seed)) picked.merge(p, 1, Integer::sum);
+        }
+        double expected = (double) runs * k / n;
+        for (Puzzle p : file) {
+            assertEquals(expected, picked.getOrDefault(p, 0), expected * 0.12, p.toString());
+        }
     }
 
     @Test
@@ -76,5 +95,22 @@ class PuzzleReaderTest {
             assertEquals(Long.parseLong(f[1]), n[0], f[0]);
         }
         assertEquals(1000, PuzzleReader.readCsv(raw.resolve("sudoku-extreme/test.csv"), 1000).size());
+    }
+
+    /** Puzzles that differ only in which cell holds a 1, so all n are distinct. */
+    private static List<Puzzle> distinctPuzzles(int n) {
+        List<Puzzle> out = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            char[] cells = ".".repeat(Puzzle.CELLS).toCharArray();
+            cells[i] = '1';
+            out.add(Puzzle.parse(new String(cells)));
+        }
+        return out;
+    }
+
+    private Path write(String name, List<Puzzle> puzzles) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        for (Puzzle p : puzzles) sb.append(p.toLine()).append('\n');
+        return Files.writeString(tmp.resolve(name), sb);
     }
 }
