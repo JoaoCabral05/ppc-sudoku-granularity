@@ -6,7 +6,7 @@ A Java worker pool solves a stream of Sudoku puzzles. Every puzzle has the same 
 
 ## Requirements
 
-- Java 17 (OpenJDK), Maven 3.9
+- Java 21 (OpenJDK), Maven 3.9
 - Bash with `curl`, `sha256sum` and `unzip` (Git Bash on Windows) to download the data
 
 ## Getting the data
