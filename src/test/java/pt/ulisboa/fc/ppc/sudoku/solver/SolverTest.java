@@ -66,7 +66,7 @@ class SolverTest {
 
     @Test
     void worstKnownPuzzleKeepsItsWork() {
-        // The hardest puzzle found so far for this solver (17 clues, rated 0 by tdoku). Its counts
+        // A very hard puzzle for this solver (17 clues, rated 0 by tdoku). Its counts
         // were measured with the earlier recursive solver; any change to the search order shows here.
         Puzzle p = Puzzle.parse(".....18....6..7....5......2....5.4....1.6..........29.8....9.......1...6.4.......");
         SolveResult r = Solver.solve(p);
