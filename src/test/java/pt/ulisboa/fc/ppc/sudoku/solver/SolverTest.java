@@ -15,14 +15,14 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-class SequentialSolverTest {
+class SolverTest {
 
     static final Path RAW = Path.of(System.getProperty("data.dir", "data/raw"));
 
     @Test
     void solvesAKnownPuzzle() {
         Puzzle p = Puzzle.parse(BoardTest.EULER_01);
-        SolveResult r = SequentialSolver.solve(p);
+        SolveResult r = Solver.solve(p);
         assertTrue(r.solved());
         assertTrue(SolutionChecker.isSolution(p, r.solution()));
         assertEquals("483921657", r.solution().toLine().substring(0, 9));
@@ -31,7 +31,7 @@ class SequentialSolverTest {
     @Test
     void solvesTheEmptyGrid() {
         Puzzle empty = Puzzle.parse(".".repeat(81));
-        SolveResult r = SequentialSolver.solve(empty);
+        SolveResult r = Solver.solve(empty);
         assertTrue(r.solved());
         assertTrue(SolutionChecker.isSolution(empty, r.solution()));
     }
@@ -39,7 +39,7 @@ class SequentialSolverTest {
     @Test
     void completeGridNeedsOneNodeAndNoGuess() {
         byte[] g = SolutionCheckerTest.validGrid();
-        SolveResult r = SequentialSolver.solve(Puzzle.of(g));
+        SolveResult r = Solver.solve(Puzzle.of(g));
         assertTrue(r.solved());
         assertEquals(1, r.nodes());
         assertEquals(0, r.guesses());
@@ -50,7 +50,7 @@ class SequentialSolverTest {
         // Row 0 holds 1..8 and column 8 already has a 9, so cell 8 has no candidate left.
         // The givens themselves don't conflict.
         Puzzle p = Puzzle.parse("12345678." + "........9" + ".".repeat(63));
-        SolveResult r = SequentialSolver.solve(p);
+        SolveResult r = Solver.solve(p);
         assertFalse(r.solved());
         assertNull(r.solution());
         assertTrue(r.nodes() > 0);
@@ -59,9 +59,20 @@ class SequentialSolverTest {
     @Test
     void isDeterministic() {
         Puzzle p = Puzzle.parse(BoardTest.EULER_01);
-        SolveResult a = SequentialSolver.solve(p);
-        SolveResult b = SequentialSolver.solve(p);
+        SolveResult a = Solver.solve(p);
+        SolveResult b = Solver.solve(p);
         assertEquals(a, b);
+    }
+
+    @Test
+    void worstKnownPuzzleKeepsItsWork() {
+        // The hardest puzzle found so far for this solver (17 clues, rated 0 by tdoku). Its counts
+        // were measured with the earlier recursive solver; any change to the search order shows here.
+        Puzzle p = Puzzle.parse(".....18....6..7....5......2....5.4....1.6..........29.8....9.......1...6.4.......");
+        SolveResult r = Solver.solve(p);
+        assertTrue(SolutionChecker.isSolution(p, r.solution()));
+        assertEquals(1_195_004, r.nodes());
+        assertEquals(137_032, r.guesses());
     }
 
     @Test
@@ -71,7 +82,7 @@ class SequentialSolverTest {
         puzzles.addAll(PuzzleReader.readLines(RAW.resolve("norvig/hardest.txt")));
         assertEquals(106, puzzles.size());
         for (Puzzle p : puzzles) {
-            SolveResult r = SequentialSolver.solve(p);
+            SolveResult r = Solver.solve(p);
             assertTrue(r.solved(), p.toString());
             assertTrue(SolutionChecker.isSolution(p, r.solution()), p.toString());
         }
@@ -90,7 +101,7 @@ class SequentialSolverTest {
         assertEquals(8, bySource.size(), bySource.keySet().toString());
         for (List<CsvPuzzle> rows : bySource.values()) {
             for (CsvPuzzle row : rows) {
-                SolveResult r = SequentialSolver.solve(row.question());
+                SolveResult r = Solver.solve(row.question());
                 assertEquals(row.answer(), r.solution(), row.source() + " " + row.question());
             }
         }
@@ -105,7 +116,7 @@ class SequentialSolverTest {
         int checked = 0;
         for (CsvPuzzle row : PuzzleReader.readCsv(csv, 20_000)) {
             if (!row.source().equals("puzzles0_kaggle")) continue;
-            assertEquals(0, SequentialSolver.solve(row.question()).guesses(), row.question().toString());
+            assertEquals(0, Solver.solve(row.question()).guesses(), row.question().toString());
             checked++;
         }
         assertTrue(checked > 100);
