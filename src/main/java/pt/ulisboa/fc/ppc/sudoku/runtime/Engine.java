@@ -1,0 +1,88 @@
+package pt.ulisboa.fc.ppc.sudoku.runtime;
+
+import pt.ulisboa.fc.ppc.sudoku.metrics.LatencyRecorder;
+import pt.ulisboa.fc.ppc.sudoku.model.Request;
+import pt.ulisboa.fc.ppc.sudoku.policy.Policy;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.atomic.LongAdder;
+
+/**
+ * The worker pool: one bounded submission queue and N worker threads that share one policy.
+ * Lifecycle: {@link #start}, feed {@link #queue()}, {@link #awaitCompleted}, {@link #shutdown}.
+ * Totals are valid only after {@link #shutdown}.
+ */
+public final class Engine {
+
+    private final BlockingQueue<Request> queue;
+    private final LatencyRecorder latencies;
+    private final LongAdder completed = new LongAdder();
+    private final List<Worker> workers = new ArrayList<>();
+    private final List<Thread> threads = new ArrayList<>();
+
+    public Engine(int workerCount, int queueCapacity, Policy policy) {
+        this.queue = new ArrayBlockingQueue<>(queueCapacity);
+        this.latencies = new LatencyRecorder(workerCount);
+        for (int i = 0; i < workerCount; i++) {
+            workers.add(new Worker(i, queue, policy, latencies, completed));
+        }
+    }
+
+    public void start() {
+        for (int i = 0; i < workers.size(); i++) {
+            threads.add(Thread.ofPlatform().name("worker-" + i).start(workers.get(i)));
+        }
+    }
+
+    public BlockingQueue<Request> queue() {
+        return queue;
+    }
+
+    public LatencyRecorder latencies() {
+        return latencies;
+    }
+
+    /** Requests finished so far, whether solved or not. */
+    public long completed() {
+        return completed.sum();
+    }
+
+    /** Waits until {@code expected} requests have finished; returns false if the timeout passes first. */
+    public boolean awaitCompleted(long expected, long timeoutNs) throws InterruptedException {
+        long deadline = System.nanoTime() + timeoutNs;
+        while (completed.sum() < expected) {
+            if (System.nanoTime() > deadline) {
+                return false;
+            }
+            Thread.sleep(1);
+        }
+        return true;
+    }
+
+    /** Stops the workers after their current batch and waits for them. */
+    public void shutdown() throws InterruptedException {
+        workers.forEach(Worker::stop);
+        for (Thread t : threads) {
+            t.join();
+        }
+    }
+
+    public long batches() {
+        return workers.stream().mapToLong(w -> w.batches).sum();
+    }
+
+    public long busyNs() {
+        return workers.stream().mapToLong(w -> w.busyNs).sum();
+    }
+
+    public long queueNs() {
+        return workers.stream().mapToLong(w -> w.queueNs).sum();
+    }
+
+    public long errors() {
+        return workers.stream().mapToLong(w -> w.errors).sum();
+    }
+}
