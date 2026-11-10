@@ -1,0 +1,62 @@
+package pt.ulisboa.fc.ppc.sudoku.experiment;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import pt.ulisboa.fc.ppc.sudoku.io.Pools.Entry;
+import pt.ulisboa.fc.ppc.sudoku.model.DifficultyClass;
+import pt.ulisboa.fc.ppc.sudoku.model.Puzzle;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ExperimentRunnerTest {
+
+    @TempDir
+    Path tmp;
+
+    /** Small real pools: an easy puzzle and a moderately hard one. */
+    static Map<DifficultyClass, List<Entry>> pools() {
+        Puzzle easy = Puzzle.parse(".5..83.17...1..4..3.4..56.8....3...9.9.8245....6....7...9....5...729..861.36.72.4");
+        Puzzle hard = Puzzle.parse("85...24..72......9..4.........1.7..23.5...9...4...........8..7..17..........36.4.");
+        Map<DifficultyClass, List<Entry>> p = new EnumMap<>(DifficultyClass.class);
+        p.put(DifficultyClass.EASY, List.of(new Entry(easy, 0, "test")));
+        p.put(DifficultyClass.MEDIUM, List.of(new Entry(easy, 0, "test")));
+        p.put(DifficultyClass.HARD, List.of(new Entry(hard, 1, "test")));
+        return p;
+    }
+
+    @Test
+    void shortRunWritesSummaryTimelineAndConfig() throws Exception {
+        RunConfig c = RunConfig.parse("workers=4", "rate=2000", "mix=mixed", "warmup=0.3", "measure=1", "interval=100");
+        ExperimentRunner.Result r = ExperimentRunner.run(c, pools(), tmp);
+
+        assertFalse(r.overloaded());
+        assertEquals(0, r.dropped());
+        assertEquals(r.sent(), r.completed());
+        assertEquals(2600, r.sent(), 300);                       // about rate x 1.3 s
+
+        List<String> runs = Files.readAllLines(tmp.resolve("runs.csv"));
+        assertEquals(ExperimentRunner.RUNS_HEADER, runs.get(0));
+        assertEquals(2, runs.size());
+        assertEquals(ExperimentRunner.RUNS_HEADER.split(",").length, runs.get(1).split(",", -1).length);
+
+        List<String> timeline = Files.readAllLines(tmp.resolve("timeline/" + c.id() + ".csv"));
+        assertEquals(ExperimentRunner.TIMELINE_HEADER, timeline.get(0));
+        assertTrue(timeline.size() > 8, "about 13 ticks of 100 ms, got " + (timeline.size() - 1));
+        assertTrue(Files.readAllLines(tmp.resolve("config/" + c.id() + ".txt")).contains("rate=2000.0"));
+    }
+
+    @Test
+    void secondRunAppendsToTheSameSummary() throws Exception {
+        RunConfig a = RunConfig.parse("workers=2", "rate=500", "mix=easy", "warmup=0", "measure=0.5", "seed=1");
+        RunConfig b = RunConfig.parse("workers=2", "rate=500", "mix=easy", "warmup=0", "measure=0.5", "seed=2");
+        ExperimentRunner.run(a, pools(), tmp);
+        ExperimentRunner.run(b, pools(), tmp);
+        assertEquals(3, Files.readAllLines(tmp.resolve("runs.csv")).size());
+    }
+}
