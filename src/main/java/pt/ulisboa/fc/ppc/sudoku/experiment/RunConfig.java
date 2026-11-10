@@ -1,0 +1,100 @@
+package pt.ulisboa.fc.ppc.sudoku.experiment;
+
+import pt.ulisboa.fc.ppc.sudoku.load.MixPattern;
+import pt.ulisboa.fc.ppc.sudoku.load.MixPattern.Mix;
+import pt.ulisboa.fc.ppc.sudoku.load.RatePattern;
+import pt.ulisboa.fc.ppc.sudoku.policy.FixedG;
+import pt.ulisboa.fc.ppc.sudoku.policy.NeverSplit;
+import pt.ulisboa.fc.ppc.sudoku.policy.Policy;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Everything that defines one run. Parsed from {@code key=value} arguments; unknown keys are rejected
+ * so a typo cannot silently fall back to a default.
+ */
+public record RunConfig(String policy, long gNs, int workers, double rate, String mix,
+                        double warmUpSeconds, double measureSeconds, long seed, int queueCapacity, int intervalMs) {
+
+    /** Easy-only load. */
+    public static final Mix EASY = new Mix(1, 0, 0);
+    /** Steady mixed load. */
+    public static final Mix MIXED = new Mix(0.85, 0.10, 0.05);
+    /** Background of a burst run, and the burst itself. */
+    public static final Mix CALM = new Mix(0.95, 0.05, 0);
+    public static final Mix HARD_BURST = new Mix(0.5, 0, 0.5);
+
+    public RunConfig {
+        if (gNs <= 0 || workers <= 0 || rate <= 0 || warmUpSeconds < 0 || measureSeconds <= 0
+                || queueCapacity <= 0 || intervalMs <= 0) {
+            throw new IllegalArgumentException("Invalid run config: " + this);
+        }
+        // Record fields are assigned after this body, so validate through the parameters.
+        policyFor(policy, gNs);
+        mixFor(mix, warmUpSeconds, measureSeconds);
+    }
+
+    /** Parses {@code key=value} arguments over the defaults. */
+    public static RunConfig parse(String... args) {
+        Map<String, String> v = new HashMap<>(Map.of(
+                "policy", "fixedG", "g", "200000", "workers", "8", "rate", "2000", "mix", "mixed",
+                "warmup", "10", "measure", "30", "seed", "1", "queue", "10000", "interval", "100"));
+        for (String a : args) {
+            int eq = a.indexOf('=');
+            if (eq <= 0 || !v.containsKey(a.substring(0, eq))) {
+                throw new IllegalArgumentException("Unknown argument: " + a + " (keys: " + v.keySet() + ")");
+            }
+            v.put(a.substring(0, eq), a.substring(eq + 1));
+        }
+        return new RunConfig(v.get("policy"), Long.parseLong(v.get("g")), Integer.parseInt(v.get("workers")),
+                Double.parseDouble(v.get("rate")), v.get("mix"), Double.parseDouble(v.get("warmup")),
+                Double.parseDouble(v.get("measure")), Long.parseLong(v.get("seed")),
+                Integer.parseInt(v.get("queue")), Integer.parseInt(v.get("interval")));
+    }
+
+    public Policy newPolicy() {
+        return policyFor(policy, gNs);
+    }
+
+    private static Policy policyFor(String policy, long gNs) {
+        return switch (policy) {
+            case "fixedG" -> new FixedG(gNs);
+            case "neverSplit" -> new NeverSplit(gNs);
+            default -> throw new IllegalArgumentException("Unknown policy: " + policy);
+        };
+    }
+
+    public RatePattern ratePattern() {
+        return RatePattern.constant(rate);
+    }
+
+    /** The burst starts a third into the measured phase and lasts up to 3 s. */
+    public MixPattern mixPattern() {
+        return mixFor(mix, warmUpSeconds, measureSeconds);
+    }
+
+    private static MixPattern mixFor(String mix, double warmUpSeconds, double measureSeconds) {
+        return switch (mix) {
+            case "easy" -> MixPattern.constant(EASY);
+            case "mixed" -> MixPattern.constant(MIXED);
+            case "burst" -> MixPattern.burst(CALM, HARD_BURST, warmUpSeconds + measureSeconds / 3,
+                    Math.min(3, measureSeconds / 5));
+            default -> throw new IllegalArgumentException("Unknown mix: " + mix);
+        };
+    }
+
+    /** Short unique name of the run, used for its output files. */
+    public String id() {
+        return String.format(Locale.ROOT, "%s-g%d-%s-r%.0f-w%d-s%d", policy, gNs, mix, rate, workers, seed);
+    }
+
+    /** The configuration as {@code key=value} lines, written next to the results. */
+    public List<String> describe() {
+        return List.of("policy=" + policy, "g=" + gNs, "workers=" + workers, "rate=" + rate, "mix=" + mix,
+                "warmup=" + warmUpSeconds, "measure=" + measureSeconds, "seed=" + seed,
+                "queue=" + queueCapacity, "interval=" + intervalMs);
+    }
+}

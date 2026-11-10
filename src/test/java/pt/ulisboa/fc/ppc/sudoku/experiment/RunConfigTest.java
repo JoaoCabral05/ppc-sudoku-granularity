@@ -1,0 +1,47 @@
+package pt.ulisboa.fc.ppc.sudoku.experiment;
+
+import org.junit.jupiter.api.Test;
+import pt.ulisboa.fc.ppc.sudoku.policy.FixedG;
+import pt.ulisboa.fc.ppc.sudoku.policy.NeverSplit;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class RunConfigTest {
+
+    @Test
+    void defaultsAreUsedForMissingKeys() {
+        RunConfig c = RunConfig.parse();
+        assertEquals("fixedG", c.policy());
+        assertEquals(200_000, c.gNs());
+        assertEquals(8, c.workers());
+        assertEquals("mixed", c.mix());
+        assertInstanceOf(FixedG.class, c.newPolicy());
+    }
+
+    @Test
+    void argumentsOverrideDefaults() {
+        RunConfig c = RunConfig.parse("policy=neverSplit", "g=50000", "workers=4", "mix=burst", "seed=7");
+        assertInstanceOf(NeverSplit.class, c.newPolicy());
+        assertEquals(50_000, c.gNs());
+        assertEquals(4, c.workers());
+        assertEquals("neverSplit-g50000-burst-r2000-w4-s7", c.id());
+        assertTrue(c.describe().contains("seed=7"));
+    }
+
+    @Test
+    void typosAndBadValuesAreRejected() {
+        assertThrows(IllegalArgumentException.class, () -> RunConfig.parse("worker=4"));
+        assertThrows(IllegalArgumentException.class, () -> RunConfig.parse("mix=hard"));
+        assertThrows(IllegalArgumentException.class, () -> RunConfig.parse("policy=aimd"));
+        assertThrows(IllegalArgumentException.class, () -> RunConfig.parse("g=0"));
+        assertThrows(IllegalArgumentException.class, () -> RunConfig.parse("nokey"));
+    }
+
+    @Test
+    void burstIsHardOnlyInsideItsWindow() {
+        RunConfig c = RunConfig.parse("mix=burst", "warmup=10", "measure=30");
+        assertEquals(RunConfig.CALM, c.mixPattern().at(5));
+        assertEquals(RunConfig.HARD_BURST, c.mixPattern().at(21));    // starts at 10 + 30/3 = 20 s
+        assertEquals(RunConfig.CALM, c.mixPattern().at(23.5));        // lasts 3 s
+    }
+}
