@@ -34,14 +34,19 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 if (-not $env:JAVA_HOME) { throw "JAVA_HOME is not set (it must point to a JDK 21)" }
 $java = Join-Path $env:JAVA_HOME "bin\java.exe"
 
-# Compile and let Maven write the dependency classpath, so no jar path is hard-coded.
-& mvn -q -B compile dependency:build-classpath "-Dmdep.outputFile=target/classpath.txt"
+# Clean build, so classes written by an IDE (possibly with another JDK) are never reused, and let Maven
+# write the dependency classpath, so no jar path is hard-coded.
+& mvn -q -B clean compile dependency:build-classpath "-Dmdep.outputFile=target/classpath.txt"
 if ($LASTEXITCODE -ne 0) { throw "Maven build failed" }
 # Run from a private copy of the classes: an IDE or a rebuild that rewrites target\classes during a
 # long sweep would otherwise change the code under the remaining runs.
 $snapshot = "target\sweep-classes"
 if (Test-Path $snapshot) { Remove-Item -Recurse -Force $snapshot }
 Copy-Item -Recurse target\classes $snapshot
+# Class file major version 65 = Java 21; anything else means the classes were not built by this JDK.
+$probe = [System.IO.File]::ReadAllBytes((Join-Path $snapshot "pt\ulisboa\fc\ppc\sudoku\experiment\ExperimentRunner.class"))
+$major = $probe[6] * 256 + $probe[7]
+if ($major -ne 65) { throw "Classes have class-file version $major, expected 65 (Java 21): another compiler (an IDE?) wrote target\classes" }
 $cp = "$snapshot;" + (Get-Content target\classpath.txt -Raw).Trim()
 
 $runs = @()
