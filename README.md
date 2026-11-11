@@ -2,12 +2,42 @@
 
 PPC project (Programação Paralela e Concorrente, FCUL, 2026/27).
 
-A Java worker pool solves a stream of Sudoku puzzles. Every puzzle has the same size, but solving times differ by orders of magnitude, and the system cannot know a puzzle's cost before solving it. The study measures whether adapting granularity at runtime (batching easy puzzles, splitting hard ones into parallel sub-searches, based only on measured times) beats the best fixed setting.
+A Java worker pool solves a stream of Sudoku puzzles. Every puzzle has the same size (81 cells), but solving times differ by more than four orders of magnitude, and the system cannot know a puzzle's cost before solving it. The study measures whether adapting granularity at runtime beats the best fixed setting.
+
+Granularity has two directions, controlled by one knob **G** (a time):
+
+- **Batching** (coarser): a worker takes as many requests as fit in G at the measured average cost, paying the queue's synchronization cost once per batch.
+- **Splitting** (finer): a search that runs longer than G hands its untried branches to idle workers, so one hard puzzle is solved in parallel and does not block the easy ones.
+
+The scheduler never sees a puzzle's difficulty: it only knows what it measures while running (solve times, queue length, latency).
+
+## Research questions
+
+1. Under a changing difficulty mix, does adapting G at runtime achieve lower p99 latency than the best single fixed G, at the same throughput, and does it protect easy puzzles from hard ones?
+2. After a sudden burst of hard puzzles, how quickly does latency recover, and does G oscillate?
+3. If the adaptive policy is tuned on one dataset, does it still choose good granularity on a dataset with a different difficulty distribution?
+
+## How it works
+
+```
+ Load generator ──requests──▶ Submission queue ──batch of up to G──▶ N worker threads ──▶ latency per class
+ (open loop, Poisson          (ArrayBlockingQueue)                     │        ▲            (HdrHistogram)
+  arrivals, intended                                          split    │        │ parts first
+  send times)                                                          ▼        │
+                                                                    Parts queue (sub-searches)
+```
+
+- **Solver** (`solver/`): bitmask board with exact undo, MRV heuristic, explicit search stack. A running search can hand the untried candidates of its shallowest level to another thread, and a handed-over part can be searched (and split again) like a whole puzzle.
+- **Difficulty classes** (`experiment/Calibration`, `io/Pools`): every puzzle of a sample is solved alone and its number of guesses is recorded; EASY is up to the median, HARD above the 90th percentile. Classes describe what is hard for this solver (dataset ratings are not used) and are used only to build load mixes and to analyse results.
+- **Load** (`load/`): the whole schedule is built before a run from a seed (same sequence for every policy); requests are sent on time even if the system falls behind, and latency is measured from the intended send time (no coordinated omission). A full queue drops a request instead of blocking.
+- **Runtime** (`runtime/`): N platform threads; a policy (`policy/`) sets batch size and split budget from G. Completion of split requests uses a CAS (one winner) and a counter of outstanding parts (detects lost or unsolvable work); other parts are cancelled once the puzzle is solved.
+- **Metrics** (`metrics/`): one HdrHistogram recorder per worker and difficulty class, with interval snapshots for time series.
 
 ## Requirements
 
 - Java 21 (OpenJDK), Maven 3.9
 - Bash with `curl`, `sha256sum` and `unzip` (Git Bash on Windows) to download the data
+- Windows PowerShell for the experiment scripts
 
 ## Getting the data
 
@@ -24,3 +54,75 @@ mvn test
 ```
 
 Tests that use the real datasets are skipped if the data has not been downloaded.
+
+## Reproducing the experiments
+
+All commands run from the project folder, with `JAVA_HOME` pointing to a JDK 21. Build the classpath once:
+
+```powershell
+mvn -q compile dependency:build-classpath "-Dmdep.outputFile=target/classpath.txt"
+$cp = "target\classes;" + (Get-Content target\classpath.txt -Raw).Trim()
+$java = "$env:JAVA_HOME\bin\java.exe"
+```
+
+1. **Calibrate** the solving cost of a sample of puzzles (single thread), then build the difficulty pools:
+
+   ```powershell
+   & $java -cp $cp pt.ulisboa.fc.ppc.sudoku.experiment.Calibration   # data/pools/calibration.csv
+   & $java -cp $cp pt.ulisboa.fc.ppc.sudoku.io.Pools                 # data/pools/{easy,medium,hard}.csv
+   ```
+
+2. **Run one experiment** (arguments are `key=value`; unknown keys are rejected):
+
+   ```powershell
+   & $java -Xms4g -Xmx4g -cp $cp pt.ulisboa.fc.ppc.sudoku.experiment.ExperimentRunner policy=fixedG g=1000000 mix=burst rate=2000 workers=8 seed=1
+   ```
+
+   | Key | Meaning | Default |
+   | --- | --- | --- |
+   | `policy` | `fixedG` (batching and splitting with grain G) or `neverSplit` (batching only) | `fixedG` |
+   | `g` | grain G in ns | `200000` |
+   | `mix` | `easy`, `mixed` (85/10/5 % easy/medium/hard) or `burst` (hard burst of up to 3 s a third into the measured phase) | `mixed` |
+   | `rate` | requests per second | `2000` |
+   | `workers` | worker threads | `8` |
+   | `warmup`, `measure` | durations in seconds | `10`, `30` |
+   | `seed` | seed of the load schedule | `1` |
+   | `queue` | submission queue capacity | `10000` |
+   | `interval` | time-series interval in ms | `100` |
+
+3. **Run a grid** of experiments, one JVM per run, in a seeded shuffled order (an interrupted sweep resumes where it stopped):
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\sweep.ps1 -Policy fixedG -Mixes burst -Rates 2000 -Gs 200000,1000000 -Seeds 1,2,3
+   ```
+
+### Output (`results/`)
+
+| File | Content |
+| --- | --- |
+| `runs.csv` | one row per run: configuration, sent / dropped / completed requests, overload flag, throughput, latency percentiles per difficulty class, batches, busy and queue time, splits, parts run, wasted search nodes |
+| `timeline/<run>.csv` | queue length and per-class request count and p99 latency for every interval |
+| `config/<run>.txt` | the full configuration of the run |
+| `sweep.log` | progress of the sweeps |
+
+A run is flagged as overloaded if a request was dropped, the queue did not drain, or it was more than half full at the end of the measured phase.
+
+## Project layout
+
+```
+src/main/java/pt/ulisboa/fc/ppc/sudoku/
+  model/       Puzzle, Request, RequestContext, PuzzleTask, AnalysisTag, DifficultyClass
+  io/          dataset readers, difficulty pools
+  solver/      Board, Solver (explicit-stack search, splitting), SolutionChecker
+  load/        rate and mix patterns, Schedule, LoadGenerator
+  policy/      Policy, CostEstimate, FixedG, NeverSplit
+  runtime/     Engine, Worker, SearchPart
+  metrics/     LatencyRecorder
+  experiment/  Calibration, RunConfig, ExperimentRunner
+scripts/       download-data.sh, sweep.ps1
+data/          README.md (raw data and pools are generated, not versioned)
+```
+
+## Status
+
+Implemented: solver with splitting, calibration and difficulty pools, open-loop load generator, worker pool with batching and splitting, metrics, experiment runner and sweeps. In progress: adaptive policies that change G at runtime (AIMD and a queue-length threshold rule) and the full statistical evaluation.
