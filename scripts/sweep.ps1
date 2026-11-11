@@ -22,6 +22,7 @@ param(
     [string[]] $Seeds   = @("1,2,3"),
     [double]   $Warmup  = 10,
     [double]   $Measure = 30,
+    [int]      $Queue   = 10000,
     [int]      $OrderSeed = 42,
     [string]   $JvmArgs = "-Xms4g -Xmx4g -XX:+UseG1GC"
 )
@@ -36,7 +37,12 @@ $java = Join-Path $env:JAVA_HOME "bin\java.exe"
 # Compile and let Maven write the dependency classpath, so no jar path is hard-coded.
 & mvn -q -B compile dependency:build-classpath "-Dmdep.outputFile=target/classpath.txt"
 if ($LASTEXITCODE -ne 0) { throw "Maven build failed" }
-$cp = "target\classes;" + (Get-Content target\classpath.txt -Raw).Trim()
+# Run from a private copy of the classes: an IDE or a rebuild that rewrites target\classes during a
+# long sweep would otherwise change the code under the remaining runs.
+$snapshot = "target\sweep-classes"
+if (Test-Path $snapshot) { Remove-Item -Recurse -Force $snapshot }
+Copy-Item -Recurse target\classes $snapshot
+$cp = "$snapshot;" + (Get-Content target\classpath.txt -Raw).Trim()
 
 $runs = @()
 foreach ($g in $Gs) { foreach ($mix in $Mixes) { foreach ($rate in $Rates) { foreach ($w in $Workers) { foreach ($seed in $Seeds) {
@@ -46,20 +52,23 @@ foreach ($g in $Gs) { foreach ($mix in $Mixes) { foreach ($rate in $Rates) { for
 $order = @($runs | Get-Random -Count $runs.Count -SetSeed $OrderSeed)
 
 New-Item -ItemType Directory -Force results | Out-Null
-$log = "results\sweep.log"
+$log = Join-Path (Get-Location) "results\sweep.log"
+$utf8 = New-Object System.Text.UTF8Encoding $false
+# Windows PowerShell 5 writes UTF-16 with Tee-Object; write the log as plain UTF-8 instead.
+function Log([string] $line) { Write-Output $line; [System.IO.File]::AppendAllText($log, $line + "`r`n", $utf8) }
 $i = 0
 foreach ($r in $order) {
     $i++
     $id = "{0}-g{1}-{2}-r{3}-w{4}-s{5}" -f $Policy, $r.G, $r.Mix, [math]::Round([double]$r.Rate), $r.Workers, $r.Seed
     if (Test-Path "results\config\$id.txt") {
-        "{0} [{1}/{2}] skip {3} (already done)" -f (Get-Date -Format s), $i, $order.Count, $id | Tee-Object -Append $log
+        Log ("{0} [{1}/{2}] skip {3} (already done)" -f (Get-Date -Format s), $i, $order.Count, $id)
         continue
     }
-    "{0} [{1}/{2}] run  {3}" -f (Get-Date -Format s), $i, $order.Count, $id | Tee-Object -Append $log
+    Log ("{0} [{1}/{2}] run  {3}" -f (Get-Date -Format s), $i, $order.Count, $id)
     $argsList = @($JvmArgs -split ' ') + @("-cp", $cp, "pt.ulisboa.fc.ppc.sudoku.experiment.ExperimentRunner",
         "policy=$Policy", "g=$($r.G)", "mix=$($r.Mix)", "rate=$($r.Rate)", "workers=$($r.Workers)",
-        "seed=$($r.Seed)", "warmup=$Warmup", "measure=$Measure")
-    & $java @argsList | Select-Object -Last 1 | Tee-Object -Append $log
+        "seed=$($r.Seed)", "warmup=$Warmup", "measure=$Measure", "queue=$Queue")
+    Log ((& $java @argsList | Select-Object -Last 1) -join '')
     if ($LASTEXITCODE -ne 0) { throw "Run $id failed" }
 }
-"{0} sweep finished: {1} runs" -f (Get-Date -Format s), $order.Count | Tee-Object -Append $log
+Log ("{0} sweep finished: {1} runs" -f (Get-Date -Format s), $order.Count)
