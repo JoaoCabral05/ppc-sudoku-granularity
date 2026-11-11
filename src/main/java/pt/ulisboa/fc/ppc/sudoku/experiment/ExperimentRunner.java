@@ -29,7 +29,7 @@ public final class ExperimentRunner {
     static final String RUNS_HEADER = "run_id,policy,g_ns,workers,rate,mix,seed,measure_s,sent,dropped,completed,errors,"
             + "overloaded,throughput_per_s,easy_n,easy_p50_us,easy_p99_us,medium_n,medium_p50_us,medium_p99_us,"
             + "hard_n,hard_p50_us,hard_p99_us,all_p50_us,all_p99_us,all_max_us,batches,mean_batch,busy_ms,queue_ms,"
-            + "send_late_p99_us";
+            + "send_late_p99_us,splits,parts_run,wasted_nodes";
     static final String TIMELINE_HEADER = "t_s,queue_len,easy_n,easy_p99_us,medium_n,medium_p99_us,hard_n,hard_p99_us";
 
     /** Summary of a finished run, as written to {@code runs.csv}. */
@@ -75,6 +75,8 @@ public final class ExperimentRunner {
         Path runs = resultsDir.resolve("runs.csv");
         if (!Files.exists(runs)) {
             Files.write(runs, List.of(RUNS_HEADER));
+        } else if (!Files.readAllLines(runs).get(0).equals(RUNS_HEADER)) {
+            throw new IllegalStateException(runs + " has an older header; move the old results away first");
         }
         Files.write(runs, List.of(row), StandardOpenOption.APPEND);
         Files.write(resultsDir.resolve("timeline/" + c.id() + ".csv"), timeline);
@@ -107,7 +109,8 @@ public final class ExperimentRunner {
                 classCells(t.get(DifficultyClass.HARD)), us(all.getValueAtPercentile(50)),
                 us(all.getValueAtPercentile(99)), us(all.getMaxValue()), Long.toString(batches),
                 fmt(batches == 0 ? 0 : (double) e.completed() / batches), fmt(e.busyNs() / 1e6),
-                fmt(e.queueNs() / 1e6), late.length == 0 ? "0" : us(late[(int) (late.length * 0.99)]));
+                fmt(e.queueNs() / 1e6), late.length == 0 ? "0" : us(late[(int) (late.length * 0.99)]),
+                Long.toString(e.splits()), Long.toString(e.partsRun()), Long.toString(e.wastedNodes()));
     }
 
     private static String timelineRow(double t, int queueLen, Map<DifficultyClass, Histogram> interval) {

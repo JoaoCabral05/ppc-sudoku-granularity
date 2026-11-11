@@ -2,25 +2,34 @@ package pt.ulisboa.fc.ppc.sudoku.runtime;
 
 import pt.ulisboa.fc.ppc.sudoku.metrics.LatencyRecorder;
 import pt.ulisboa.fc.ppc.sudoku.model.Request;
+import pt.ulisboa.fc.ppc.sudoku.model.RequestContext;
 import pt.ulisboa.fc.ppc.sudoku.policy.CostEstimate;
 import pt.ulisboa.fc.ppc.sudoku.policy.Policy;
-import pt.ulisboa.fc.ppc.sudoku.solver.SolveResult;
-import pt.ulisboa.fc.ppc.sudoku.solver.Solver;
+import pt.ulisboa.fc.ppc.sudoku.solver.SolveControl;
+import pt.ulisboa.fc.ppc.sudoku.solver.Solver.Outcome;
+import pt.ulisboa.fc.ppc.sudoku.solver.Solver.Search;
 
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * One worker thread: takes a batch of requests sized by the policy, solves them in order and records
- * each latency. Its statistics are written only by its own thread; read them after it has finished.
+ * One worker thread. Takes split parts first; otherwise takes a batch of new requests sized by the
+ * policy. A search that runs longer than the policy's budget hands its shallowest branches to the parts
+ * queue while other workers are free to take them. Statistics are written only by this thread; read them
+ * after it has finished.
  */
 final class Worker implements Runnable {
 
     private final int id;
     private final BlockingQueue<Request> queue;
+    private final Deque<SearchPart> parts;
+    private final AtomicInteger partsWaiting;
+    private final int workerCount;
     private final Policy policy;
     private final LatencyRecorder latencies;
     private final LongAdder completed;
@@ -32,10 +41,17 @@ final class Worker implements Runnable {
     long busyNs;
     long queueNs;
     long errors;
+    long splits;
+    long partsRun;
+    long wastedNodes;
 
-    Worker(int id, BlockingQueue<Request> queue, Policy policy, LatencyRecorder latencies, LongAdder completed) {
+    Worker(int id, BlockingQueue<Request> queue, Deque<SearchPart> parts, AtomicInteger partsWaiting, int workerCount,
+           Policy policy, LatencyRecorder latencies, LongAdder completed) {
         this.id = id;
         this.queue = queue;
+        this.parts = parts;
+        this.partsWaiting = partsWaiting;
+        this.workerCount = workerCount;
         this.policy = policy;
         this.latencies = latencies;
         this.completed = completed;
@@ -44,6 +60,13 @@ final class Worker implements Runnable {
     @Override
     public void run() {
         while (running) {
+            SearchPart part = parts.pollFirst();
+            if (part != null) {
+                partsWaiting.decrementAndGet();
+                partsRun++;
+                execute(part.request(), Search.of(part.part()));
+                continue;
+            }
             long t0 = System.nanoTime();
             Request first = poll();
             if (first == null) {
@@ -58,19 +81,19 @@ final class Worker implements Runnable {
             queueNs += System.nanoTime() - t0;
             batches++;
             for (Request r : batch) {
-                solve(r);
+                execute(r, Search.of(r.puzzle()));
             }
         }
     }
 
-    /** Asks the worker to stop after its current batch. */
+    /** Asks the worker to stop after its current batch or part. */
     void stop() {
         running = false;
     }
 
     private Request poll() {
         try {
-            // A bounded wait, so the worker notices stop() even when the queue stays empty.
+            // A bounded wait, so the worker notices stop() and new parts even when the queue stays empty.
             return queue.poll(1, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -79,21 +102,49 @@ final class Worker implements Runnable {
         }
     }
 
-    private void solve(Request r) {
+    /** Runs one search (a whole request or a part of one) and settles its share of the request. */
+    private void execute(Request r, Search search) {
+        RequestContext ctx = r.ctx();
+        long budget = policy.splitBudgetNs(r);
         long start = System.nanoTime();
-        SolveResult result = Solver.solve(r.puzzle());
+        long[] lastSplit = {start};
+        SolveControl control = nodes -> {
+            if (ctx.isSolved()) {
+                return SolveControl.Decision.STOP;
+            }
+            if (budget != Long.MAX_VALUE) {
+                long now = System.nanoTime();
+                // Split only if someone could take the part: at high load a split is pure overhead.
+                if (now - lastSplit[0] > budget && partsWaiting.get() < workerCount) {
+                    lastSplit[0] = now;
+                    return SolveControl.Decision.SPLIT;
+                }
+            }
+            return SolveControl.Decision.CONTINUE;
+        };
+        Outcome outcome = search.run(control, p -> {
+            ctx.addParts(1);                 // before publishing, so no one can see zero parts too early
+            parts.addFirst(new SearchPart(r, p));
+            partsWaiting.incrementAndGet();
+            splits++;
+        });
         long end = System.nanoTime();
         busyNs += end - start;
         cost.add(end - start);
-        if (!result.solved()) {
-            errors++;
-        } else {
-            r.ctx().addWork(result.nodes(), result.guesses(), false);
-            if (r.ctx().trySolve(result.solution())) {
-                latencies.record(id, r.tag().difficulty(), end - r.intendedSendNs());
-            }
+
+        boolean stopped = outcome == Outcome.STOPPED;
+        ctx.addWork(search.nodes(), search.guesses(), stopped);
+        if (stopped) {
+            wastedNodes += search.nodes();
         }
-        r.ctx().endPart();
-        completed.increment();
+        if (outcome == Outcome.SOLVED && ctx.trySolve(search.solution())) {
+            latencies.record(id, r.tag().difficulty(), end - r.intendedSendNs());
+            completed.increment();
+        }
+        if (ctx.endPart() && !ctx.isSolved()) {
+            // Every part ended without a solution: an unsolvable puzzle or a lost branch.
+            errors++;
+            completed.increment();
+        }
     }
 }

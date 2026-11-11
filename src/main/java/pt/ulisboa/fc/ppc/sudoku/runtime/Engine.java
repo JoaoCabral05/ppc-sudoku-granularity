@@ -8,16 +8,22 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * The worker pool: one bounded submission queue and N worker threads that share one policy.
+ * The worker pool: one bounded submission queue, one queue of split parts, and N worker threads that
+ * share one policy.
  * Lifecycle: {@link #start}, feed {@link #queue()}, {@link #awaitCompleted}, {@link #shutdown}.
  * Totals are valid only after {@link #shutdown}.
  */
 public final class Engine {
 
     private final BlockingQueue<Request> queue;
+    private final ConcurrentLinkedDeque<SearchPart> parts = new ConcurrentLinkedDeque<>();
+    // Kept apart because ConcurrentLinkedDeque.size() walks the whole deque.
+    private final AtomicInteger partsWaiting = new AtomicInteger();
     private final LatencyRecorder latencies;
     private final LongAdder completed = new LongAdder();
     private final List<Worker> workers = new ArrayList<>();
@@ -27,7 +33,7 @@ public final class Engine {
         this.queue = new ArrayBlockingQueue<>(queueCapacity);
         this.latencies = new LatencyRecorder(workerCount);
         for (int i = 0; i < workerCount; i++) {
-            workers.add(new Worker(i, queue, policy, latencies, completed));
+            workers.add(new Worker(i, queue, parts, partsWaiting, workerCount, policy, latencies, completed));
         }
     }
 
@@ -45,7 +51,7 @@ public final class Engine {
         return latencies;
     }
 
-    /** Requests finished so far, whether solved or not. */
+    /** Requests finished so far: solved, or ended with every part exhausted (an error). */
     public long completed() {
         return completed.sum();
     }
@@ -84,5 +90,17 @@ public final class Engine {
 
     public long errors() {
         return workers.stream().mapToLong(w -> w.errors).sum();
+    }
+
+    public long splits() {
+        return workers.stream().mapToLong(w -> w.splits).sum();
+    }
+
+    public long partsRun() {
+        return workers.stream().mapToLong(w -> w.partsRun).sum();
+    }
+
+    public long wastedNodes() {
+        return workers.stream().mapToLong(w -> w.wastedNodes).sum();
     }
 }

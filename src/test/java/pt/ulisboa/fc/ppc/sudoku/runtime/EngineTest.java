@@ -10,6 +10,7 @@ import pt.ulisboa.fc.ppc.sudoku.model.Request;
 import pt.ulisboa.fc.ppc.sudoku.policy.FixedG;
 import pt.ulisboa.fc.ppc.sudoku.policy.NeverSplit;
 import pt.ulisboa.fc.ppc.sudoku.policy.Policy;
+import pt.ulisboa.fc.ppc.sudoku.solver.Solver;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -89,5 +90,44 @@ class EngineTest {
         long t0 = System.nanoTime();
         e.shutdown();
         assertTrue(System.nanoTime() - t0 < SECOND, "workers did not notice stop while idle");
+    }
+
+    /** A very hard puzzle for this solver (about 0.1 s alone), so splitting has time to happen. */
+    static final Puzzle VERY_HARD = Puzzle.parse(".....18....6..7....5......2....5.4....1.6..........29.8....9.......1...6.4.......");
+
+    @Test
+    void aHardPuzzleIsSplitAndSolvedOnce() throws InterruptedException {
+        List<Request> rs = new ArrayList<>();
+        Engine e = run(8, new FixedG(200_000), 1, VERY_HARD, DifficultyClass.HARD, rs);
+        Request r = rs.get(0);
+
+        assertTrue(e.splits() > 0, "expected the search to be split");
+        assertTrue(e.partsRun() > 0, "expected other workers to run parts");
+        assertEquals(0, e.errors());
+        assertEquals(1, e.completed());
+        assertEquals(Solver.solve(VERY_HARD).solution(), r.ctx().solution());
+        assertEquals(0, r.ctx().outstandingParts(), "every part must have ended");
+        assertEquals(1, e.latencies().totals().get(DifficultyClass.HARD).getTotalCount());
+    }
+
+    @Test
+    void manySplitRequestsAreAllSolvedWithNoLostParts() throws InterruptedException {
+        List<Request> rs = new ArrayList<>();
+        Engine e = run(8, new FixedG(20_000), 200, HARD, DifficultyClass.HARD, rs);
+        assertEquals(200, e.completed());
+        assertEquals(0, e.errors());
+        for (Request r : rs) {
+            assertTrue(r.ctx().isSolved());
+            assertEquals(0, r.ctx().outstandingParts());
+        }
+        assertEquals(200, e.latencies().totals().get(DifficultyClass.HARD).getTotalCount());
+    }
+
+    @Test
+    void neverSplitNeverSplits() throws InterruptedException {
+        Engine e = run(4, new NeverSplit(1), 1, VERY_HARD, DifficultyClass.HARD, new ArrayList<>());
+        assertEquals(0, e.splits());
+        assertEquals(0, e.partsRun());
+        assertEquals(1, e.completed());
     }
 }
