@@ -24,8 +24,16 @@ class RunConfigTest {
         assertInstanceOf(NeverSplit.class, c.newPolicy());
         assertEquals(50_000, c.gNs());
         assertEquals(4, c.workers());
-        assertEquals("neverSplit-g50000-burst-r2000-w4-s7", c.id());
+        assertEquals("neverSplit-g50000-burst-r2000-w4-s7-wu10-m30-q10000", c.id());
         assertTrue(c.describe().contains("seed=7"));
+    }
+
+    @Test
+    void runsThatDifferOnlyInLengthOrQueueGetDifferentNames() {
+        String base = RunConfig.parse().id();
+        assertNotEquals(base, RunConfig.parse("measure=60").id());
+        assertNotEquals(base, RunConfig.parse("warmup=20").id());
+        assertNotEquals(base, RunConfig.parse("queue=500").id());
     }
 
     @Test

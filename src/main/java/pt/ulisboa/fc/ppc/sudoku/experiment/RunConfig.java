@@ -86,9 +86,14 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
         };
     }
 
-    /** Short unique name of the run, used for its output files. */
+    /**
+     * Short unique name of the run, used for its output files and by the sweep to skip finished runs.
+     * The interval is left out: it only sets the timeline resolution, not what is measured.
+     */
     public String id() {
-        return String.format(Locale.ROOT, "%s-g%d-%s-r%.0f-w%d-s%d", policy, gNs, mix, rate, workers, seed);
+        // shortcut: rate and durations are rounded to whole units, so 30 s and 30.4 s share a name; fine while runs use whole seconds.
+        return String.format(Locale.ROOT, "%s-g%d-%s-r%.0f-w%d-s%d-wu%.0f-m%.0f-q%d",
+                policy, gNs, mix, rate, workers, seed, warmUpSeconds, measureSeconds, queueCapacity);
     }
 
     /** The configuration as {@code key=value} lines, written next to the results. */

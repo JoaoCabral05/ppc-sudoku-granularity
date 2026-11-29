@@ -64,7 +64,10 @@ function Log([string] $line) { Write-Output $line; [System.IO.File]::AppendAllTe
 $i = 0
 foreach ($r in $order) {
     $i++
-    $id = "{0}-g{1}-{2}-r{3}-w{4}-s{5}" -f $Policy, $r.G, $r.Mix, [math]::Round([double]$r.Rate), $r.Workers, $r.Seed
+    # Must match RunConfig.id(); AwayFromZero rounds halves like Java's %.0f (PowerShell's default rounds to even).
+    $round = { param($x) [math]::Round([double]$x, [MidpointRounding]::AwayFromZero) }
+    $id = "{0}-g{1}-{2}-r{3}-w{4}-s{5}-wu{6}-m{7}-q{8}" -f $Policy, $r.G, $r.Mix, (& $round $r.Rate), $r.Workers, $r.Seed,
+        (& $round $Warmup), (& $round $Measure), $Queue
     if (Test-Path "results\config\$id.txt") {
         Log ("{0} [{1}/{2}] skip {3} (already done)" -f (Get-Date -Format s), $i, $order.Count, $id)
         continue
