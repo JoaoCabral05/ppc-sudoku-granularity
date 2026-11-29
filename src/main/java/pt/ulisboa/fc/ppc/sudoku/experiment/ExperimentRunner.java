@@ -63,8 +63,12 @@ public final class ExperimentRunner {
             queueAtEnd = engine.queue().size();
         }
         genThread.join();
-        boolean drained = engine.awaitCompleted(gen.sent(), 60_000_000_000L);
-        engine.shutdown();
+        boolean drained;
+        try {
+            drained = engine.awaitCompleted(gen.sent(), 60_000_000_000L);
+        } finally {
+            engine.shutdown();   // also after a worker failure, or the remaining workers keep the JVM alive
+        }
 
         Map<DifficultyClass, Histogram> totals = engine.latencies().totals();
         boolean overloaded = gen.dropped() > 0 || !drained || queueAtEnd > c.queueCapacity() / 2;

@@ -99,6 +99,20 @@ class EngineTest {
     }
 
     @Test
+    void aWorkerThatFailsStopsTheRunWithItsError() throws InterruptedException {
+        // Two 1s in the first row: parses, but the worker's Board.of throws.
+        Puzzle broken = Puzzle.parse("11" + ".".repeat(79));
+        Engine e = new Engine(2, 10, new FixedG(200_000));
+        e.start();
+        assertTrue(e.queue().offer(Request.of(0, broken, System.nanoTime(), new AnalysisTag(DifficultyClass.EASY, "test"))));
+        long t0 = System.nanoTime();
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> e.awaitCompleted(1, 10 * SECOND));
+        assertTrue(System.nanoTime() - t0 < 5 * SECOND, "should fail fast, not wait for the timeout");
+        assertInstanceOf(IllegalArgumentException.class, ex.getCause());
+        e.shutdown();
+    }
+
+    @Test
     void shutdownStopsIdleWorkers() throws InterruptedException {
         Engine e = new Engine(4, 10, new FixedG(100_000));
         e.start();

@@ -10,6 +10,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -28,6 +29,7 @@ public final class Engine {
     private final LongAdder completed = new LongAdder();
     private final List<Worker> workers = new ArrayList<>();
     private final List<Thread> threads = new ArrayList<>();
+    private final AtomicReference<Throwable> failure = new AtomicReference<>();
 
     public Engine(int workerCount, int queueCapacity, Policy policy) {
         this.queue = new ArrayBlockingQueue<>(queueCapacity);
@@ -39,7 +41,9 @@ public final class Engine {
 
     public void start() {
         for (int i = 0; i < workers.size(); i++) {
-            threads.add(Thread.ofPlatform().name("worker-" + i).start(workers.get(i)));
+            threads.add(Thread.ofPlatform().name("worker-" + i)
+                    .uncaughtExceptionHandler((t, ex) -> failure.compareAndSet(null, ex))
+                    .start(workers.get(i)));
         }
     }
 
@@ -56,10 +60,17 @@ public final class Engine {
         return completed.sum();
     }
 
-    /** Waits until {@code expected} requests have finished; returns false if the timeout passes first. */
+    /**
+     * Waits until {@code expected} requests have finished; returns false if the timeout passes first.
+     *
+     * @throws IllegalStateException if a worker died: its requests would never finish, and the run is invalid
+     */
     public boolean awaitCompleted(long expected, long timeoutNs) throws InterruptedException {
         long deadline = System.nanoTime() + timeoutNs;
         while (completed.sum() < expected) {
+            if (failure.get() != null) {
+                throw new IllegalStateException("A worker failed; the run is invalid", failure.get());
+            }
             if (System.nanoTime() > deadline) {
                 return false;
             }
