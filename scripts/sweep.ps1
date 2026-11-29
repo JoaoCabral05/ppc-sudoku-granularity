@@ -24,7 +24,11 @@ param(
     [double]   $Measure = 30,
     [int]      $Queue   = 10000,
     [int]      $OrderSeed = 42,
-    [string]   $JvmArgs = "-Xms4g -Xmx4g -XX:+UseG1GC"
+    [string]   $JvmArgs = "-Xms4g -Xmx4g -XX:+UseG1GC",
+    # CPUs the runs may use. Default: the 8 P-cores of the measurement PC (Core Ultra 9 275HX: logical
+    # CPUs 0,1,10-13,22,23, read from Windows' efficiency classes) plus E-core 2 for the load generator,
+    # which must spin because Windows sleeps last at least a timer tick (~15.6 ms). "" = no pinning.
+    [string]   $Affinity = "0xC03C07"
 )
 $ErrorActionPreference = "Stop"
 function Expand([string[]] $values) { @($values | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' }) }
@@ -61,6 +65,9 @@ $log = Join-Path (Get-Location) "results\sweep.log"
 $utf8 = New-Object System.Text.UTF8Encoding $false
 # Windows PowerShell 5 writes UTF-16 with Tee-Object; write the log as plain UTF-8 instead.
 function Log([string] $line) { Write-Output $line; [System.IO.File]::AppendAllText($log, $line + "`r`n", $utf8) }
+# Set after the build so Maven is not pinned; every JVM started below inherits this mask from the script.
+if ($Affinity) { [System.Diagnostics.Process]::GetCurrentProcess().ProcessorAffinity = [IntPtr][long]$Affinity }
+Log ("{0} affinity {1}" -f (Get-Date -Format s), $(if ($Affinity) { $Affinity } else { "none" }))
 $i = 0
 foreach ($r in $order) {
     $i++
