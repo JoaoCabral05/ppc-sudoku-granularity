@@ -84,6 +84,21 @@ class EngineTest {
     }
 
     @Test
+    void queueTimeLeavesOutWaitingForWork() throws InterruptedException {
+        // Low load: one worker, 50 easy puzzles sent 2 ms apart, so it is idle most of the time.
+        Engine e = new Engine(1, 100, new FixedG(200_000));
+        e.start();
+        for (int i = 0; i < 50; i++) {
+            assertTrue(e.queue().offer(Request.of(i, EASY, System.nanoTime(), new AnalysisTag(DifficultyClass.EASY, "test"))));
+            Thread.sleep(2);
+        }
+        assertTrue(e.awaitCompleted(50, 30 * SECOND));
+        e.shutdown();
+        // Taking 50 requests costs microseconds; about 100 ms of waiting must not be counted.
+        assertTrue(e.queueNs() < 5_000_000, "queue time includes idle waiting: " + e.queueNs() / 1e6 + " ms");
+    }
+
+    @Test
     void shutdownStopsIdleWorkers() throws InterruptedException {
         Engine e = new Engine(4, 10, new FixedG(100_000));
         e.start();

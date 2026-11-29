@@ -68,9 +68,14 @@ final class Worker implements Runnable {
                 continue;
             }
             long t0 = System.nanoTime();
-            Request first = poll();
+            Request first = queue.poll();
             if (first == null) {
-                continue;
+                first = poll();
+                if (first == null) {
+                    continue;
+                }
+                // The wait for work is idle time, not the cost of taking work from the queue.
+                t0 = System.nanoTime();
             }
             batch.clear();
             batch.add(first);
