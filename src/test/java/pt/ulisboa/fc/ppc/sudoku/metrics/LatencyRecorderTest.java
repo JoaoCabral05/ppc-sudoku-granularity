@@ -17,8 +17,8 @@ class LatencyRecorderTest {
     void knownDelaysLandAtTheExpectedPercentiles() {
         LatencyRecorder rec = new LatencyRecorder(1);
         // 99 requests of 1 ms and one of 50 ms: p50 = 1 ms, max = 50 ms.
-        for (int i = 0; i < 99; i++) rec.record(0, EASY, 1_000_000);
-        rec.record(0, EASY, 50_000_000);
+        for (int i = 0; i < 99; i++) rec.record(0, EASY, 1_000_000, true);
+        rec.record(0, EASY, 50_000_000, true);
         Histogram h = rec.totals().get(EASY);
         assertEquals(100, h.getTotalCount());
         assertEquals(1_000_000, h.getValueAtPercentile(50), 1_000_000 * 0.001);
@@ -28,9 +28,9 @@ class LatencyRecorderTest {
     @Test
     void classesAreKeptApart() {
         LatencyRecorder rec = new LatencyRecorder(2);
-        rec.record(0, EASY, 5_000);
-        rec.record(1, HARD, 3_000_000);
-        rec.record(1, HARD, 4_000_000);
+        rec.record(0, EASY, 5_000, true);
+        rec.record(1, HARD, 3_000_000, true);
+        rec.record(1, HARD, 4_000_000, true);
         Map<DifficultyClass, Histogram> t = rec.totals();
         assertEquals(1, t.get(EASY).getTotalCount());
         assertEquals(0, t.get(MEDIUM).getTotalCount());
@@ -41,21 +41,22 @@ class LatencyRecorderTest {
     @Test
     void intervalsOnlyHoldNewValuesButTotalsKeepEverything() {
         LatencyRecorder rec = new LatencyRecorder(1);
-        rec.record(0, EASY, 1_000);
+        rec.record(0, EASY, 1_000, true);
         assertEquals(1, rec.interval().get(EASY).getTotalCount());
-        rec.record(0, EASY, 2_000);
-        rec.record(0, EASY, 3_000);
+        rec.record(0, EASY, 2_000, true);
+        rec.record(0, EASY, 3_000, true);
         assertEquals(2, rec.interval().get(EASY).getTotalCount());
         assertEquals(0, rec.interval().get(EASY).getTotalCount());
         assertEquals(3, rec.totals().get(EASY).getTotalCount());
     }
 
     @Test
-    void discardForgetsTheWarmUp() {
+    void warmUpSamplesReachIntervalsButNotTotals() {
         LatencyRecorder rec = new LatencyRecorder(1);
-        rec.record(0, MEDIUM, 9_000);
-        rec.discard();
-        rec.record(0, MEDIUM, 1_000);
+        rec.measureFrom(100);
+        rec.record(0, MEDIUM, 9_000, rec.isMeasured(99));    // sent before the measured phase
+        rec.record(0, MEDIUM, 1_000, rec.isMeasured(100));
+        assertEquals(2, rec.interval().get(MEDIUM).getTotalCount());
         Histogram h = rec.totals().get(MEDIUM);
         assertEquals(1, h.getTotalCount());
         assertEquals(1_000, h.getMaxValue(), 1);
@@ -64,9 +65,9 @@ class LatencyRecorderTest {
     @Test
     void hugeValuesAreClampedAndNegativesRejected() {
         LatencyRecorder rec = new LatencyRecorder(1);
-        rec.record(0, HARD, Long.MAX_VALUE);
+        rec.record(0, HARD, Long.MAX_VALUE, true);
         assertEquals(LatencyRecorder.HIGHEST_NS, rec.totals().get(HARD).getMaxValue(), LatencyRecorder.HIGHEST_NS * 0.001);
-        assertThrows(IllegalArgumentException.class, () -> rec.record(0, HARD, -1));
+        assertThrows(IllegalArgumentException.class, () -> rec.record(0, HARD, -1, true));
     }
 
     @Test
@@ -77,7 +78,7 @@ class LatencyRecorderTest {
         for (int w = 0; w < workers; w++) {
             int id = w;
             ts.add(Thread.ofPlatform().start(() -> {
-                for (int i = 0; i < each; i++) rec.record(id, EASY, 1_000 + i % 1_000);
+                for (int i = 0; i < each; i++) rec.record(id, EASY, 1_000 + i % 1_000, true);
             }));
         }
         // Take intervals while the workers are still recording, as the controller will.

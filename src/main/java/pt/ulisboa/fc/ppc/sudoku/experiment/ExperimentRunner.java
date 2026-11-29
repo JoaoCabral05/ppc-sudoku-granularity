@@ -44,22 +44,19 @@ public final class ExperimentRunner {
                 c.warmUpSeconds() + c.measureSeconds(), c.seed());
         engine.start();
         long start = System.nanoTime() + 50_000_000;   // leave the threads time to start
+        // The measured phase is defined by intended send time: a request sent in the warm-up stays out of
+        // the totals even if it completes later, and one sent at the end still counts if it completes in the drain.
+        engine.latencies().measureFrom(start + (long) (c.warmUpSeconds() * 1e9));
         LoadGenerator gen = new LoadGenerator(items, engine.queue(), start);
         Thread genThread = Thread.ofPlatform().name("load-generator").start(gen);
 
         long intervalNs = c.intervalMs() * 1_000_000L;
-        long warmUpEnd = start + (long) (c.warmUpSeconds() * 1e9);
-        boolean warm = c.warmUpSeconds() == 0;
         int queueAtEnd = 0;
         List<String> timeline = new ArrayList<>();
         timeline.add(TIMELINE_HEADER);
         for (long tick = start + intervalNs; genThread.isAlive(); tick += intervalNs) {
             sleepUntil(tick);
             timeline.add(timelineRow((tick - start) / 1e9, engine.queue().size(), engine.latencies().interval()));
-            if (!warm && tick >= warmUpEnd) {
-                engine.latencies().discard();
-                warm = true;
-            }
             queueAtEnd = engine.queue().size();
         }
         genThread.join();
@@ -112,7 +109,7 @@ public final class ExperimentRunner {
                 classCells(t.get(DifficultyClass.EASY)), classCells(t.get(DifficultyClass.MEDIUM)),
                 classCells(t.get(DifficultyClass.HARD)), us(all.getValueAtPercentile(50)),
                 us(all.getValueAtPercentile(99)), us(all.getMaxValue()), Long.toString(batches),
-                fmt(batches == 0 ? 0 : (double) e.completed() / batches), fmt(e.busyNs() / 1e6),
+                fmt(batches == 0 ? 0 : (double) all.getTotalCount() / batches), fmt(e.busyNs() / 1e6),
                 fmt(e.queueNs() / 1e6), late.length == 0 ? "0" : us(late[(int) (late.length * 0.99)]),
                 Long.toString(e.splits()), Long.toString(e.partsRun()), Long.toString(e.wastedNodes()));
     }

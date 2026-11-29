@@ -113,6 +113,23 @@ class EngineTest {
     }
 
     @Test
+    void requestsSentBeforeTheMeasuredPhaseAreLeftOutOfTotalsAndCounters() throws InterruptedException {
+        Engine e = new Engine(1, 100, new NeverSplit(1));
+        long t0 = System.nanoTime();
+        e.latencies().measureFrom(t0);
+        for (int i = 0; i < 50; i++) {
+            long sent = i < 20 ? t0 - SECOND : t0;   // 20 warm-up requests, then 30 measured ones
+            assertTrue(e.queue().offer(Request.of(i, EASY, sent, new AnalysisTag(DifficultyClass.EASY, "test"))));
+        }
+        e.start();
+        assertTrue(e.awaitCompleted(50, 30 * SECOND));
+        e.shutdown();
+        assertEquals(50, e.completed(), "every request still completes");
+        assertEquals(30, e.latencies().totals().get(DifficultyClass.EASY).getTotalCount());
+        assertEquals(30, e.batches(), "batch size 1: one batch per measured request");
+    }
+
+    @Test
     void shutdownStopsIdleWorkers() throws InterruptedException {
         Engine e = new Engine(4, 10, new FixedG(100_000));
         e.start();

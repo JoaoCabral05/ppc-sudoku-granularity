@@ -20,8 +20,8 @@ import java.util.concurrent.atomic.LongAdder;
 /**
  * One worker thread. Takes split parts first; otherwise takes a batch of new requests sized by the
  * policy. A search that runs longer than the policy's budget hands its shallowest branches to the parts
- * queue while other workers are free to take them. Statistics are written only by this thread; read them
- * after it has finished.
+ * queue while other workers are free to take them. Statistics count only measured-phase requests (see
+ * {@link LatencyRecorder#isMeasured}); they are written only by this thread, so read them after it has finished.
  */
 final class Worker implements Runnable {
 
@@ -63,7 +63,9 @@ final class Worker implements Runnable {
             SearchPart part = parts.pollFirst();
             if (part != null) {
                 partsWaiting.decrementAndGet();
-                partsRun++;
+                if (latencies.isMeasured(part.request().intendedSendNs())) {
+                    partsRun++;
+                }
                 execute(part.request(), Search.of(part.part()));
                 continue;
             }
@@ -83,8 +85,11 @@ final class Worker implements Runnable {
             if (n > 1) {
                 queue.drainTo(batch, n - 1);
             }
-            queueNs += System.nanoTime() - t0;
-            batches++;
+            // A batch counts in the phase of its first request.
+            if (latencies.isMeasured(first.intendedSendNs())) {
+                queueNs += System.nanoTime() - t0;
+                batches++;
+            }
             for (Request r : batch) {
                 execute(r, Search.of(r.puzzle()));
             }
@@ -110,6 +115,7 @@ final class Worker implements Runnable {
     /** Runs one search (a whole request or a part of one) and settles its share of the request. */
     private void execute(Request r, Search search) {
         RequestContext ctx = r.ctx();
+        boolean measured = latencies.isMeasured(r.intendedSendNs());
         long budget = policy.splitBudgetNs(r);
         long start = System.nanoTime();
         long[] lastSplit = {start};
@@ -131,19 +137,23 @@ final class Worker implements Runnable {
             ctx.addParts(1);                 // before publishing, so no one can see zero parts too early
             parts.addFirst(new SearchPart(r, p));
             partsWaiting.incrementAndGet();
-            splits++;
+            if (measured) {
+                splits++;
+            }
         });
         long end = System.nanoTime();
-        busyNs += end - start;
-        cost.add(end - start);
+        if (measured) {
+            busyNs += end - start;
+        }
+        cost.add(end - start);   // the policy learns from every phase
 
         boolean stopped = outcome == Outcome.STOPPED;
         ctx.addWork(search.nodes(), search.guesses(), stopped);
-        if (stopped) {
+        if (stopped && measured) {
             wastedNodes += search.nodes();
         }
         if (outcome == Outcome.SOLVED && ctx.trySolve(search.solution())) {
-            latencies.record(id, r.tag().difficulty(), end - r.intendedSendNs());
+            latencies.record(id, r.tag().difficulty(), end - r.intendedSendNs(), measured);
             completed.increment();
         }
         if (ctx.endPart() && !ctx.isSolved()) {

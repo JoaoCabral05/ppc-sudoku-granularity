@@ -9,8 +9,9 @@ import java.util.Map;
 
 /**
  * Request latencies per difficulty class, with one recorder per worker so recording adds no contention.
- * {@link #record} may be called concurrently, each worker only with its own index; every other method
- * must be called from a single reader thread.
+ * Every sample reaches the interval histograms (timeline, controller); only samples of requests sent in
+ * the measured phase reach the totals. {@link #record} may be called concurrently, each worker only with
+ * its own index; {@link #interval} from a single reader thread; {@link #totals} only after the workers stopped.
  */
 public final class LatencyRecorder {
 
@@ -19,29 +20,44 @@ public final class LatencyRecorder {
     private static final int DIGITS = 3;
 
     private final Recorder[][] recorders;   // [worker][class]
-    private final Map<DifficultyClass, Histogram> totals = new EnumMap<>(DifficultyClass.class);
+    private final Histogram[][] measured;   // [worker][class], each written only by its worker
+    private volatile long measureFromNs = Long.MIN_VALUE;
 
     public LatencyRecorder(int workers) {
-        recorders = new Recorder[workers][DifficultyClass.values().length];
-        for (Recorder[] perWorker : recorders) {
-            for (int c = 0; c < perWorker.length; c++) {
-                perWorker[c] = new Recorder(HIGHEST_NS, DIGITS);
+        int classes = DifficultyClass.values().length;
+        recorders = new Recorder[workers][classes];
+        measured = new Histogram[workers][classes];
+        for (int w = 0; w < workers; w++) {
+            for (int c = 0; c < classes; c++) {
+                recorders[w][c] = new Recorder(HIGHEST_NS, DIGITS);
+                measured[w][c] = newHistogram();
             }
-        }
-        for (DifficultyClass c : DifficultyClass.values()) {
-            totals.put(c, newHistogram());
         }
     }
 
-    /** Records one completed request; wait-free. */
-    public void record(int worker, DifficultyClass c, long latencyNs) {
+    /** Starts the measured phase at this intended send time; before any call, every request is measured. */
+    public void measureFrom(long sendNs) {
+        measureFromNs = sendNs;
+    }
+
+    /** Whether a request intended to be sent at {@code sendNs} belongs to the measured phase. */
+    public boolean isMeasured(long sendNs) {
+        return sendNs >= measureFromNs;
+    }
+
+    /** Records one completed request; {@code inMeasuredPhase} also adds it to the totals. Wait-free. */
+    public void record(int worker, DifficultyClass c, long latencyNs, boolean inMeasuredPhase) {
         if (latencyNs < 0) {
             throw new IllegalArgumentException("Negative latency: " + latencyNs);
         }
-        recorders[worker][c.ordinal()].recordValue(Math.min(latencyNs, HIGHEST_NS));
+        long v = Math.min(latencyNs, HIGHEST_NS);
+        recorders[worker][c.ordinal()].recordValue(v);
+        if (inMeasuredPhase) {
+            measured[worker][c.ordinal()].recordValue(v);
+        }
     }
 
-    /** Latencies recorded since the previous call, merged over workers; they are also added to the totals. */
+    /** Latencies recorded since the previous call, of every phase, merged over workers. */
     public Map<DifficultyClass, Histogram> interval() {
         Map<DifficultyClass, Histogram> out = new EnumMap<>(DifficultyClass.class);
         for (DifficultyClass c : DifficultyClass.values()) {
@@ -49,24 +65,22 @@ public final class LatencyRecorder {
             for (Recorder[] perWorker : recorders) {
                 merged.add(perWorker[c.ordinal()].getIntervalHistogram());
             }
-            totals.get(c).add(merged);
             out.put(c, merged);
         }
         return out;
     }
 
-    /** Drops everything recorded so far, e.g. at the end of the warm-up. */
-    public void discard() {
-        interval();
-        totals.values().forEach(Histogram::reset);
-    }
-
-    /** All latencies since the last {@link #discard}, including those not yet taken by {@link #interval}. */
+    /** All latencies of measured-phase requests, merged over workers. Call only after the workers stopped. */
     public Map<DifficultyClass, Histogram> totals() {
-        interval();
-        Map<DifficultyClass, Histogram> copy = new EnumMap<>(DifficultyClass.class);
-        totals.forEach((c, h) -> copy.put(c, h.copy()));
-        return copy;
+        Map<DifficultyClass, Histogram> out = new EnumMap<>(DifficultyClass.class);
+        for (DifficultyClass c : DifficultyClass.values()) {
+            Histogram merged = newHistogram();
+            for (Histogram[] perWorker : measured) {
+                merged.add(perWorker[c.ordinal()]);
+            }
+            out.put(c, merged);
+        }
+        return out;
     }
 
     /** Merges the histograms of all classes. */
