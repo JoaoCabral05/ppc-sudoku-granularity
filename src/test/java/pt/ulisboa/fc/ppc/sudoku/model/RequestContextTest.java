@@ -50,6 +50,36 @@ class RequestContextTest {
     }
 
     @Test
+    void partReservationsStopAtTheMaximum() {
+        RequestContext ctx = new RequestContext();
+        for (int i = 1; i < RequestContext.MAX_PARTS; i++) {   // the whole puzzle is already one part
+            assertTrue(ctx.tryReservePart(), "reservation " + i);
+        }
+        assertFalse(ctx.tryReservePart());
+        assertFalse(ctx.tryReservePart());
+    }
+
+    /** Parts of one request may try to split at the same instant: the cap must still hold exactly. */
+    @RepeatedTest(20)
+    void reservationsNeverExceedTheMaximumUnderContention() throws InterruptedException {
+        RequestContext ctx = new RequestContext();
+        AtomicInteger granted = new AtomicInteger();
+        CountDownLatch start = new CountDownLatch(1);
+        List<Thread> ts = new ArrayList<>();
+        for (int i = 0; i < 16; i++) {
+            ts.add(Thread.ofPlatform().start(() -> {
+                await(start);
+                for (int k = 0; k < 10; k++) {
+                    if (ctx.tryReservePart()) granted.incrementAndGet();
+                }
+            }));
+        }
+        start.countDown();
+        for (Thread t : ts) t.join();
+        assertEquals(RequestContext.MAX_PARTS - 1, granted.get());
+    }
+
+    @Test
     void addPartsRejectsNonPositiveCounts() {
         assertThrows(IllegalArgumentException.class, () -> new RequestContext().addParts(0));
     }

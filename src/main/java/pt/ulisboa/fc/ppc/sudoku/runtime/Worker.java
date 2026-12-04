@@ -20,8 +20,9 @@ import java.util.concurrent.atomic.LongAdder;
 /**
  * One worker thread. Takes split parts first; otherwise takes a batch of new requests sized by the
  * policy. A search that runs longer than the policy's budget hands its shallowest branches to the parts
- * queue while other workers are free to take them. Statistics count only measured-phase requests (see
- * {@link LatencyRecorder#isMeasured}); they are written only by this thread, so read them after it has finished.
+ * queue while other workers are free to take them and the request is below its part limit. Statistics
+ * count only measured-phase requests (see {@link LatencyRecorder#isMeasured}); they are written only by
+ * this thread, so read them after it has finished.
  */
 final class Worker implements Runnable {
 
@@ -126,7 +127,8 @@ final class Worker implements Runnable {
             if (budget != Long.MAX_VALUE) {
                 long now = System.nanoTime();
                 // Split only if someone could take the part: at high load a split is pure overhead.
-                if (now - lastSplit[0] > budget && partsWaiting.get() < workerCount) {
+                // The reservation comes last: it uses up one of the request's parts.
+                if (now - lastSplit[0] > budget && partsWaiting.get() < workerCount && ctx.tryReservePart()) {
                     lastSplit[0] = now;
                     return SolveControl.Decision.SPLIT;
                 }

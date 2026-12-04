@@ -9,6 +9,7 @@ import pt.ulisboa.fc.ppc.sudoku.model.DifficultyClass;
 import pt.ulisboa.fc.ppc.sudoku.model.Puzzle;
 import pt.ulisboa.fc.ppc.sudoku.model.PuzzleTask;
 import pt.ulisboa.fc.ppc.sudoku.model.Request;
+import pt.ulisboa.fc.ppc.sudoku.model.RequestContext;
 import pt.ulisboa.fc.ppc.sudoku.policy.CostEstimate;
 import pt.ulisboa.fc.ppc.sudoku.policy.FixedG;
 import pt.ulisboa.fc.ppc.sudoku.policy.NeverSplit;
@@ -204,6 +205,18 @@ class EngineTest {
             assertEquals(0, r.ctx().outstandingParts());
         }
         assertEquals(200, e.latencies().totals().get(DifficultyClass.HARD).getTotalCount());
+    }
+
+    /** The most expensive puzzle of the calibration sample: large enough to be split far past the cap. */
+    static final Puzzle HARDEST = Puzzle.parse("........1.....2.....3....45.....6..2.4..7....7....8......3...7...2...8..8...1....");
+
+    @Test
+    void oneRequestIsNeverCutIntoMoreThanTheMaximumParts() throws InterruptedException {
+        // A 1 ns grain asks for a split at every check, far more often than the cap allows.
+        Engine e = run(8, new FixedG(1), 1, HARDEST, DifficultyClass.HARD, new ArrayList<>());
+        assertTrue(e.splits() <= RequestContext.MAX_PARTS - 1, "splits: " + e.splits());
+        assertEquals(0, e.errors());
+        assertEquals(1, e.completed());
     }
 
     @Test

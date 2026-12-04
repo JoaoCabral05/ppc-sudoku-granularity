@@ -12,10 +12,14 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class RequestContext {
 
+    /** Most parts one request may ever be cut into, counting the whole puzzle as the first. */
+    public static final int MAX_PARTS = 64;
+
     private final AtomicBoolean solved = new AtomicBoolean(false);
     private final AtomicReference<Puzzle> solution = new AtomicReference<>();
     // Starts at 1: before any split the whole puzzle is one part.
     private final AtomicInteger outstandingParts = new AtomicInteger(1);
+    private final AtomicInteger partsCreated = new AtomicInteger(1);
     private final AtomicLong nodes = new AtomicLong();
     private final AtomicLong guesses = new AtomicLong();
     private final AtomicLong wastedNodes = new AtomicLong();
@@ -35,6 +39,15 @@ public final class RequestContext {
 
     public Puzzle solution() {
         return solution.get();
+    }
+
+    /**
+     * Claims room for one more part; false once the request has reached {@link #MAX_PARTS}. A claim is
+     * never returned, so it counts even if the split then finds nothing to hand over.
+     */
+    public boolean tryReservePart() {
+        // One atomic step: a separate check and increment would let two parts both take the last place.
+        return partsCreated.getAndUpdate(n -> Math.min(n + 1, MAX_PARTS)) < MAX_PARTS;
     }
 
     /** Registers k new parts. Must run before they are published, or a part could see zero too early. */
