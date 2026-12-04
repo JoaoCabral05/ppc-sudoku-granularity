@@ -6,6 +6,7 @@ import pt.ulisboa.fc.ppc.sudoku.load.RatePattern;
 import pt.ulisboa.fc.ppc.sudoku.policy.FixedG;
 import pt.ulisboa.fc.ppc.sudoku.policy.NeverSplit;
 import pt.ulisboa.fc.ppc.sudoku.policy.Policy;
+import pt.ulisboa.fc.ppc.sudoku.runtime.PartOrder;
 
 import java.util.HashMap;
 import java.util.List;
@@ -17,7 +18,8 @@ import java.util.Map;
  * so a typo cannot silently fall back to a default.
  */
 public record RunConfig(String policy, long gNs, int workers, double rate, String mix,
-                        double warmUpSeconds, double measureSeconds, long seed, int queueCapacity, int intervalMs) {
+                        double warmUpSeconds, double measureSeconds, long seed, int queueCapacity, int intervalMs,
+                        String order) {
 
     /** Easy-only load. */
     public static final Mix EASY = new Mix(1, 0, 0);
@@ -34,6 +36,7 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
         }
         // Record fields are assigned after this body, so validate through the parameters.
         policyFor(policy, gNs);
+        orderFor(order);
         mixFor(mix, warmUpSeconds, measureSeconds);
     }
 
@@ -42,6 +45,7 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
         Map<String, String> v = new HashMap<>(Map.of(
                 "policy", "fixedG", "g", "200000", "workers", "8", "rate", "2000", "mix", "mixed",
                 "warmup", "10", "measure", "30", "seed", "1", "queue", "10000", "interval", "100"));
+        v.put("order", "parts");   // Map.of takes at most 10 pairs
         for (String a : args) {
             int eq = a.indexOf('=');
             if (eq <= 0 || !v.containsKey(a.substring(0, eq))) {
@@ -52,7 +56,7 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
         return new RunConfig(v.get("policy"), Long.parseLong(v.get("g")), Integer.parseInt(v.get("workers")),
                 Double.parseDouble(v.get("rate")), v.get("mix"), Double.parseDouble(v.get("warmup")),
                 Double.parseDouble(v.get("measure")), Long.parseLong(v.get("seed")),
-                Integer.parseInt(v.get("queue")), Integer.parseInt(v.get("interval")));
+                Integer.parseInt(v.get("queue")), Integer.parseInt(v.get("interval")), v.get("order"));
     }
 
     public Policy newPolicy() {
@@ -64,6 +68,18 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
             case "fixedG" -> new FixedG(gNs);
             case "neverSplit" -> new NeverSplit(gNs);
             default -> throw new IllegalArgumentException("Unknown policy: " + policy);
+        };
+    }
+
+    public PartOrder partOrder() {
+        return orderFor(order);
+    }
+
+    private static PartOrder orderFor(String order) {
+        return switch (order) {
+            case "parts" -> PartOrder.PARTS_FIRST;
+            case "requests" -> PartOrder.REQUESTS_FIRST;
+            default -> throw new IllegalArgumentException("Unknown order: " + order);
         };
     }
 
@@ -92,14 +108,14 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
      */
     public String id() {
         // shortcut: rate and durations are rounded to whole units, so 30 s and 30.4 s share a name; fine while runs use whole seconds.
-        return String.format(Locale.ROOT, "%s-g%d-%s-r%.0f-w%d-s%d-wu%.0f-m%.0f-q%d",
-                policy, gNs, mix, rate, workers, seed, warmUpSeconds, measureSeconds, queueCapacity);
+        return String.format(Locale.ROOT, "%s-g%d-%s-r%.0f-w%d-s%d-wu%.0f-m%.0f-q%d-o%s",
+                policy, gNs, mix, rate, workers, seed, warmUpSeconds, measureSeconds, queueCapacity, order);
     }
 
     /** The configuration as {@code key=value} lines, written next to the results. */
     public List<String> describe() {
         return List.of("policy=" + policy, "g=" + gNs, "workers=" + workers, "rate=" + rate, "mix=" + mix,
                 "warmup=" + warmUpSeconds, "measure=" + measureSeconds, "seed=" + seed,
-                "queue=" + queueCapacity, "interval=" + intervalMs);
+                "queue=" + queueCapacity, "interval=" + intervalMs, "order=" + order);
     }
 }

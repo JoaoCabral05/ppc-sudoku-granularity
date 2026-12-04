@@ -14,11 +14,13 @@ import pt.ulisboa.fc.ppc.sudoku.policy.CostEstimate;
 import pt.ulisboa.fc.ppc.sudoku.policy.FixedG;
 import pt.ulisboa.fc.ppc.sudoku.policy.NeverSplit;
 import pt.ulisboa.fc.ppc.sudoku.policy.Policy;
+import pt.ulisboa.fc.ppc.sudoku.solver.Board;
 import pt.ulisboa.fc.ppc.sudoku.solver.Solver;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -235,6 +237,58 @@ class EngineTest {
         assertTrue(e.capped() <= 1, "a request is counted at most once: " + e.capped());
         assertEquals(0, e.errors());
         assertEquals(1, e.completed());
+    }
+
+    /**
+     * One worker, one new request and one waiting part. The order of the policy's calls shows which the
+     * worker ran first; part p and request 0 each get exactly one call (the policy never splits).
+     */
+    static List<Long> firstRun(PartOrder order) throws InterruptedException {
+        List<Long> ran = new CopyOnWriteArrayList<>();
+        Policy recording = new Policy() {
+            @Override
+            public int batchSize(CostEstimate workerCost) {
+                return 1;
+            }
+
+            @Override
+            public long splitBudgetNs(PuzzleTask task) {
+                ran.add(task.id());
+                return Long.MAX_VALUE;
+            }
+
+            @Override
+            public String name() {
+                return "recording";
+            }
+        };
+        Engine e = new Engine(1, 10, recording, order);
+        Request withPart = Request.of(1, HARD, System.nanoTime(), new AnalysisTag(DifficultyClass.HARD, "test"));
+        Board b = Board.of(HARD);
+        int cell = 0;
+        while (b.get(cell) != 0) {
+            cell++;
+        }
+        e.addPart(withPart, new Solver.Part(b, cell, b.candidates(cell)));
+        fill(e, 1, EASY, DifficultyClass.EASY);   // request id 0
+        e.start();
+        long deadline = System.nanoTime() + 10 * SECOND;
+        while (ran.size() < 2) {
+            assertTrue(System.nanoTime() < deadline, "the worker did not run both");
+            Thread.sleep(1);
+        }
+        e.shutdown();
+        return ran;
+    }
+
+    @Test
+    void partsFirstRunsTheWaitingPartBeforeTheNewRequest() throws InterruptedException {
+        assertEquals(List.of(1L, 0L), firstRun(PartOrder.PARTS_FIRST));
+    }
+
+    @Test
+    void requestsFirstRunsTheNewRequestBeforeTheWaitingPart() throws InterruptedException {
+        assertEquals(List.of(0L, 1L), firstRun(PartOrder.REQUESTS_FIRST));
     }
 
     @Test

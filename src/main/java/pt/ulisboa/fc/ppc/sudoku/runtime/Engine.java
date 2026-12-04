@@ -3,6 +3,7 @@ package pt.ulisboa.fc.ppc.sudoku.runtime;
 import pt.ulisboa.fc.ppc.sudoku.metrics.LatencyRecorder;
 import pt.ulisboa.fc.ppc.sudoku.model.Request;
 import pt.ulisboa.fc.ppc.sudoku.policy.Policy;
+import pt.ulisboa.fc.ppc.sudoku.solver.Solver.Part;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -32,11 +33,22 @@ public final class Engine {
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
 
     public Engine(int workerCount, int queueCapacity, Policy policy) {
+        this(workerCount, queueCapacity, policy, PartOrder.PARTS_FIRST);
+    }
+
+    public Engine(int workerCount, int queueCapacity, Policy policy, PartOrder order) {
         this.queue = new ArrayBlockingQueue<>(queueCapacity);
         this.latencies = new LatencyRecorder(workerCount);
         for (int i = 0; i < workerCount; i++) {
-            workers.add(new Worker(i, queue, parts, partsWaiting, workerCount, policy, latencies, completed));
+            workers.add(new Worker(i, queue, parts, partsWaiting, workerCount, policy, order, latencies, completed));
         }
+    }
+
+    /** Queues a part of {@code r} as a split would; for tests that need a part waiting before the workers start. */
+    void addPart(Request r, Part p) {
+        r.ctx().addParts(1);
+        parts.addFirst(new SearchPart(r, p));
+        partsWaiting.incrementAndGet();
     }
 
     public void start() {

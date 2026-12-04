@@ -13,6 +13,8 @@ powershell -File scripts\sweep.ps1 -Mixes easy -Rates 200000 -Seeds 1,2,3
 #>
 param(
     [string]   $Policy  = "fixedG",
+    # Which work a free worker takes first: "parts" (split parts) or "requests" (new requests).
+    [string[]] $Orders  = @("parts"),
     # Lists are taken as text and split on commas, so "-Gs 1,2" works both in a PowerShell session
     # and through "powershell -File", which passes "1,2" as a single string.
     [string[]] $Gs      = @("20000,50000,100000,200000,500000,1000000,2000000,5000000,10000000"),
@@ -32,7 +34,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 function Expand([string[]] $values) { @($values | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' }) }
-$Gs = Expand $Gs; $Mixes = Expand $Mixes; $Rates = Expand $Rates; $Workers = Expand $Workers; $Seeds = Expand $Seeds
+$Gs = Expand $Gs; $Mixes = Expand $Mixes; $Rates = Expand $Rates; $Workers = Expand $Workers; $Seeds = Expand $Seeds; $Orders = Expand $Orders
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
 if (-not $env:JAVA_HOME) { throw "JAVA_HOME is not set (it must point to a JDK 21)" }
@@ -54,9 +56,9 @@ if ($major -ne 65) { throw "Classes have class-file version $major, expected 65 
 $cp = "$snapshot;" + (Get-Content target\classpath.txt -Raw).Trim()
 
 $runs = @()
-foreach ($g in $Gs) { foreach ($mix in $Mixes) { foreach ($rate in $Rates) { foreach ($w in $Workers) { foreach ($seed in $Seeds) {
-    $runs += [pscustomobject]@{ G = $g; Mix = $mix; Rate = $rate; Workers = $w; Seed = $seed }
-} } } } }
+foreach ($g in $Gs) { foreach ($mix in $Mixes) { foreach ($rate in $Rates) { foreach ($w in $Workers) { foreach ($seed in $Seeds) { foreach ($o in $Orders) {
+    $runs += [pscustomobject]@{ G = $g; Mix = $mix; Rate = $rate; Workers = $w; Seed = $seed; Order = $o }
+} } } } } }
 # Get-Random with a seed gives the same shuffled order every time the same grid is run.
 $order = @($runs | Get-Random -Count $runs.Count -SetSeed $OrderSeed)
 
@@ -73,8 +75,8 @@ foreach ($r in $order) {
     $i++
     # Must match RunConfig.id(); AwayFromZero rounds halves like Java's %.0f (PowerShell's default rounds to even).
     $round = { param($x) [math]::Round([double]$x, [MidpointRounding]::AwayFromZero) }
-    $id = "{0}-g{1}-{2}-r{3}-w{4}-s{5}-wu{6}-m{7}-q{8}" -f $Policy, $r.G, $r.Mix, (& $round $r.Rate), $r.Workers, $r.Seed,
-        (& $round $Warmup), (& $round $Measure), $Queue
+    $id = "{0}-g{1}-{2}-r{3}-w{4}-s{5}-wu{6}-m{7}-q{8}-o{9}" -f $Policy, $r.G, $r.Mix, (& $round $r.Rate), $r.Workers, $r.Seed,
+        (& $round $Warmup), (& $round $Measure), $Queue, $r.Order
     if (Test-Path "results\config\$id.txt") {
         Log ("{0} [{1}/{2}] skip {3} (already done)" -f (Get-Date -Format s), $i, $order.Count, $id)
         continue
@@ -82,7 +84,7 @@ foreach ($r in $order) {
     Log ("{0} [{1}/{2}] run  {3}" -f (Get-Date -Format s), $i, $order.Count, $id)
     $argsList = @($JvmArgs -split ' ') + @("-cp", $cp, "pt.ulisboa.fc.ppc.sudoku.experiment.ExperimentRunner",
         "policy=$Policy", "g=$($r.G)", "mix=$($r.Mix)", "rate=$($r.Rate)", "workers=$($r.Workers)",
-        "seed=$($r.Seed)", "warmup=$Warmup", "measure=$Measure", "queue=$Queue")
+        "seed=$($r.Seed)", "warmup=$Warmup", "measure=$Measure", "queue=$Queue", "order=$($r.Order)")
     Log ((& $java @argsList | Select-Object -Last 1) -join '')
     if ($LASTEXITCODE -ne 0) { throw "Run $id failed" }
 }

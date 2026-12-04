@@ -3,6 +3,7 @@ package pt.ulisboa.fc.ppc.sudoku.experiment;
 import org.junit.jupiter.api.Test;
 import pt.ulisboa.fc.ppc.sudoku.policy.FixedG;
 import pt.ulisboa.fc.ppc.sudoku.policy.NeverSplit;
+import pt.ulisboa.fc.ppc.sudoku.runtime.PartOrder;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -19,12 +20,19 @@ class RunConfigTest {
     }
 
     @Test
+    void partOrderIsParsedAndUnknownOrdersAreRejected() {
+        assertEquals(PartOrder.PARTS_FIRST, RunConfig.parse().partOrder());
+        assertEquals(PartOrder.REQUESTS_FIRST, RunConfig.parse("order=requests").partOrder());
+        assertThrows(IllegalArgumentException.class, () -> RunConfig.parse("order=sideways"));
+    }
+
+    @Test
     void argumentsOverrideDefaults() {
         RunConfig c = RunConfig.parse("policy=neverSplit", "g=50000", "workers=4", "mix=burst", "seed=7");
         assertInstanceOf(NeverSplit.class, c.newPolicy());
         assertEquals(50_000, c.gNs());
         assertEquals(4, c.workers());
-        assertEquals("neverSplit-g50000-burst-r2000-w4-s7-wu10-m30-q10000", c.id());
+        assertEquals("neverSplit-g50000-burst-r2000-w4-s7-wu10-m30-q10000-oparts", c.id());
         assertTrue(c.describe().contains("seed=7"));
     }
 

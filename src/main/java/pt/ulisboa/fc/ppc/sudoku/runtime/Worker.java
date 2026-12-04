@@ -18,8 +18,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * One worker thread. Takes split parts first; otherwise takes a batch of new requests sized by the
- * policy. A search that runs longer than the policy's budget hands its shallowest branches to the parts
+ * One worker thread. Takes either split parts or a batch of new requests sized by the policy, in the
+ * {@link PartOrder} of the run. A search that runs longer than the policy's budget hands its shallowest branches to the parts
  * queue while other workers are free to take them and the request is below its part limit. Statistics
  * count only measured-phase requests (see {@link LatencyRecorder#isMeasured}); they are written only by
  * this thread, so read them after it has finished.
@@ -32,6 +32,7 @@ final class Worker implements Runnable {
     private final AtomicInteger partsWaiting;
     private final int workerCount;
     private final Policy policy;
+    private final PartOrder order;
     private final LatencyRecorder latencies;
     private final LongAdder completed;
     private final CostEstimate cost = new CostEstimate();
@@ -48,13 +49,14 @@ final class Worker implements Runnable {
     long capped;
 
     Worker(int id, BlockingQueue<Request> queue, Deque<SearchPart> parts, AtomicInteger partsWaiting, int workerCount,
-           Policy policy, LatencyRecorder latencies, LongAdder completed) {
+           Policy policy, PartOrder order, LatencyRecorder latencies, LongAdder completed) {
         this.id = id;
         this.queue = queue;
         this.parts = parts;
         this.partsWaiting = partsWaiting;
         this.workerCount = workerCount;
         this.policy = policy;
+        this.order = order;
         this.latencies = latencies;
         this.completed = completed;
     }
@@ -62,18 +64,15 @@ final class Worker implements Runnable {
     @Override
     public void run() {
         while (running) {
-            SearchPart part = parts.pollFirst();
-            if (part != null) {
-                partsWaiting.decrementAndGet();
-                if (latencies.isMeasured(part.request().intendedSendNs())) {
-                    partsRun++;
-                }
-                execute(part.request(), Search.of(part.part()));
+            if (order == PartOrder.PARTS_FIRST && runPart()) {
                 continue;
             }
             long t0 = System.nanoTime();
             Request first = queue.poll();
             if (first == null) {
+                if (order == PartOrder.REQUESTS_FIRST && runPart()) {
+                    continue;
+                }
                 first = poll();
                 if (first == null) {
                     continue;
@@ -96,6 +95,20 @@ final class Worker implements Runnable {
                 execute(r, Search.of(r.puzzle()));
             }
         }
+    }
+
+    /** Runs one waiting part, if there is one; returns whether it did. */
+    private boolean runPart() {
+        SearchPart part = parts.pollFirst();
+        if (part == null) {
+            return false;
+        }
+        partsWaiting.decrementAndGet();
+        if (latencies.isMeasured(part.request().intendedSendNs())) {
+            partsRun++;
+        }
+        execute(part.request(), Search.of(part.part()));
+        return true;
     }
 
     /** Asks the worker to stop after its current batch or part. */

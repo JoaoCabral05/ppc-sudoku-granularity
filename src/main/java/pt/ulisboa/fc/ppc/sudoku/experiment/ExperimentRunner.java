@@ -26,7 +26,7 @@ import java.util.Map;
  */
 public final class ExperimentRunner {
 
-    static final String RUNS_HEADER = "run_id,policy,g_ns,workers,rate,mix,seed,measure_s,sent,dropped,completed,errors,"
+    static final String RUNS_HEADER = "run_id,policy,order,g_ns,workers,rate,mix,seed,measure_s,sent,dropped,completed,errors,"
             + "overloaded,throughput_per_s,easy_n,easy_p50_us,easy_p99_us,medium_n,medium_p50_us,medium_p99_us,"
             + "hard_n,hard_p50_us,hard_p99_us,all_p50_us,all_p99_us,all_max_us,batches,mean_batch,busy_ms,queue_ms,"
             + "send_late_p99_us,splits,parts_run,wasted_nodes,capped";
@@ -39,7 +39,7 @@ public final class ExperimentRunner {
 
     public static Result run(RunConfig c, Map<DifficultyClass, List<Entry>> pools, Path resultsDir)
             throws IOException, InterruptedException {
-        Engine engine = new Engine(c.workers(), c.queueCapacity(), c.newPolicy());
+        Engine engine = new Engine(c.workers(), c.queueCapacity(), c.newPolicy(), c.partOrder());
         List<Schedule.Item> items = Schedule.build(c.ratePattern(), c.mixPattern(), pools,
                 c.warmUpSeconds() + c.measureSeconds(), c.seed());
         engine.start();
@@ -102,7 +102,7 @@ public final class ExperimentRunner {
         long[] late = gen.latenessNs();
         Arrays.sort(late);
         long batches = e.batches();
-        return String.join(",", c.id(), c.policy(), Long.toString(c.gNs()), Integer.toString(c.workers()),
+        return String.join(",", c.id(), c.policy(), c.order(), Long.toString(c.gNs()), Integer.toString(c.workers()),
                 fmt(c.rate()), c.mix(), Long.toString(c.seed()), fmt(c.measureSeconds()),
                 Long.toString(gen.sent()), Long.toString(gen.dropped()), Long.toString(e.completed()),
                 Long.toString(e.errors()), Boolean.toString(overloaded), fmt(all.getTotalCount() / c.measureSeconds()),
