@@ -46,8 +46,23 @@ class EngineTest {
         out.addAll(fill(e, n, p, c));
         e.start();
         assertTrue(e.awaitCompleted(n, 30 * SECOND), "requests were not all finished");
+        awaitPartsEnded(out);
         e.shutdown();
         return e;
+    }
+
+    /**
+     * Waits until every part of these requests has ended. A request completes as soon as one part solves
+     * it; its cancelled parts may still be queued and are ended only by workers that keep running.
+     */
+    static void awaitPartsEnded(List<Request> rs) throws InterruptedException {
+        long deadline = System.nanoTime() + 10 * SECOND;
+        for (Request r : rs) {
+            while (r.ctx().outstandingParts() > 0) {
+                assertTrue(System.nanoTime() < deadline, "a part never ended");
+                Thread.sleep(1);
+            }
+        }
     }
 
     @Test
