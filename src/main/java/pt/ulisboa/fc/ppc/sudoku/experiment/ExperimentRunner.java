@@ -29,7 +29,7 @@ public final class ExperimentRunner {
     static final String RUNS_HEADER = "run_id,policy,g_ns,workers,rate,mix,seed,measure_s,sent,dropped,completed,errors,"
             + "overloaded,throughput_per_s,easy_n,easy_p50_us,easy_p99_us,medium_n,medium_p50_us,medium_p99_us,"
             + "hard_n,hard_p50_us,hard_p99_us,all_p50_us,all_p99_us,all_max_us,batches,mean_batch,busy_ms,queue_ms,"
-            + "send_late_p99_us,splits,parts_run,wasted_nodes";
+            + "send_late_p99_us,splits,parts_run,wasted_nodes,capped";
     static final String TIMELINE_HEADER = "t_s,queue_len,easy_n,easy_p99_us,medium_n,medium_p99_us,hard_n,hard_p99_us";
 
     /** Summary of a finished run, as written to {@code runs.csv}. */
@@ -111,7 +111,8 @@ public final class ExperimentRunner {
                 us(all.getValueAtPercentile(99)), us(all.getMaxValue()), Long.toString(batches),
                 fmt(batches == 0 ? 0 : (double) all.getTotalCount() / batches), fmt(e.busyNs() / 1e6),
                 fmt(e.queueNs() / 1e6), late.length == 0 ? "0" : us(late[(int) (late.length * 0.99)]),
-                Long.toString(e.splits()), Long.toString(e.partsRun()), Long.toString(e.wastedNodes()));
+                Long.toString(e.splits()), Long.toString(e.partsRun()), Long.toString(e.wastedNodes()),
+                Long.toString(e.capped()));
     }
 
     private static String timelineRow(double t, int queueLen, Map<DifficultyClass, Histogram> interval) {

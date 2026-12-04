@@ -20,6 +20,7 @@ public final class RequestContext {
     // Starts at 1: before any split the whole puzzle is one part.
     private final AtomicInteger outstandingParts = new AtomicInteger(1);
     private final AtomicInteger partsCreated = new AtomicInteger(1);
+    private final AtomicBoolean capped = new AtomicBoolean(false);
     private final AtomicLong nodes = new AtomicLong();
     private final AtomicLong guesses = new AtomicLong();
     private final AtomicLong wastedNodes = new AtomicLong();
@@ -48,6 +49,11 @@ public final class RequestContext {
     public boolean tryReservePart() {
         // One atomic step: a separate check and increment would let two parts both take the last place.
         return partsCreated.getAndUpdate(n -> Math.min(n + 1, MAX_PARTS)) < MAX_PARTS;
+    }
+
+    /** Marks that the cap refused this request a split; true only for the first caller, which counts it. */
+    public boolean markCapped() {
+        return !capped.get() && capped.compareAndSet(false, true);
     }
 
     /** Registers k new parts. Must run before they are published, or a part could see zero too early. */

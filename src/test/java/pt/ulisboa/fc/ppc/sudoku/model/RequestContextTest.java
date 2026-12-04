@@ -80,6 +80,13 @@ class RequestContextTest {
     }
 
     @Test
+    void aCappedRequestIsCountedOnce() {
+        RequestContext ctx = new RequestContext();
+        assertTrue(ctx.markCapped());
+        assertFalse(ctx.markCapped());
+    }
+
+    @Test
     void addPartsRejectsNonPositiveCounts() {
         assertThrows(IllegalArgumentException.class, () -> new RequestContext().addParts(0));
     }

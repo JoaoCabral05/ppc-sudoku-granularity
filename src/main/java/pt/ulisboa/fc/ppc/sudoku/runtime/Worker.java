@@ -45,6 +45,7 @@ final class Worker implements Runnable {
     long splits;
     long partsRun;
     long wastedNodes;
+    long capped;
 
     Worker(int id, BlockingQueue<Request> queue, Deque<SearchPart> parts, AtomicInteger partsWaiting, int workerCount,
            Policy policy, LatencyRecorder latencies, LongAdder completed) {
@@ -127,10 +128,15 @@ final class Worker implements Runnable {
             if (budget != Long.MAX_VALUE) {
                 long now = System.nanoTime();
                 // Split only if someone could take the part: at high load a split is pure overhead.
-                // The reservation comes last: it uses up one of the request's parts.
-                if (now - lastSplit[0] > budget && partsWaiting.get() < workerCount && ctx.tryReservePart()) {
-                    lastSplit[0] = now;
-                    return SolveControl.Decision.SPLIT;
+                if (now - lastSplit[0] > budget && partsWaiting.get() < workerCount) {
+                    if (ctx.tryReservePart()) {
+                        lastSplit[0] = now;
+                        return SolveControl.Decision.SPLIT;
+                    }
+                    // The cap mattered only if it refused a split that would otherwise have happened.
+                    if (ctx.markCapped() && measured) {
+                        capped++;
+                    }
                 }
             }
             return SolveControl.Decision.CONTINUE;

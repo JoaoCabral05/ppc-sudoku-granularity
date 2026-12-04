@@ -202,6 +202,7 @@ class EngineTest {
 
         assertTrue(e.splits() > 0, "expected the search to be split");
         assertTrue(e.partsRun() > 0, "expected other workers to run parts");
+        assertTrue(e.capped() <= 1, "a request is counted at most once: " + e.capped());
         assertEquals(0, e.errors());
         assertEquals(1, e.completed());
         assertEquals(Solver.solve(VERY_HARD).solution(), r.ctx().solution());
@@ -230,6 +231,8 @@ class EngineTest {
         // A 1 ns grain asks for a split at every check, far more often than the cap allows.
         Engine e = run(8, new FixedG(1), 1, HARDEST, DifficultyClass.HARD, new ArrayList<>());
         assertTrue(e.splits() <= RequestContext.MAX_PARTS - 1, "splits: " + e.splits());
+        // Whether the cap gets to refuse depends on timing (the puzzle may be solved first), so only the bound is fixed.
+        assertTrue(e.capped() <= 1, "a request is counted at most once: " + e.capped());
         assertEquals(0, e.errors());
         assertEquals(1, e.completed());
     }
@@ -238,6 +241,7 @@ class EngineTest {
     void neverSplitNeverSplits() throws InterruptedException {
         Engine e = run(4, new NeverSplit(1), 1, VERY_HARD, DifficultyClass.HARD, new ArrayList<>());
         assertEquals(0, e.splits());
+        assertEquals(0, e.capped());
         assertEquals(0, e.partsRun());
         assertEquals(1, e.completed());
     }

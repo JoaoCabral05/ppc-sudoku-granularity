@@ -123,6 +123,11 @@ public final class Engine {
         return workers.stream().mapToLong(w -> w.partsRun).sum();
     }
 
+    /** Requests that wanted another split after reaching the part cap. */
+    public long capped() {
+        return workers.stream().mapToLong(w -> w.capped).sum();
+    }
+
     public long wastedNodes() {
         return workers.stream().mapToLong(w -> w.wastedNodes).sum();
     }
