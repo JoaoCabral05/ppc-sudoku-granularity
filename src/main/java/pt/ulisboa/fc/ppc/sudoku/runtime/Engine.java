@@ -68,9 +68,7 @@ public final class Engine {
     public boolean awaitCompleted(long expected, long timeoutNs) throws InterruptedException {
         long deadline = System.nanoTime() + timeoutNs;
         while (completed.sum() < expected) {
-            if (failure.get() != null) {
-                throw new IllegalStateException("A worker failed; the run is invalid", failure.get());
-            }
+            throwIfAWorkerFailed();
             if (System.nanoTime() > deadline) {
                 return false;
             }
@@ -79,11 +77,25 @@ public final class Engine {
         return true;
     }
 
-    /** Stops the workers after their current batch and waits for them. */
+    /**
+     * Stops the workers after their current batch and waits for them.
+     *
+     * @throws IllegalStateException if a worker died at any point of the run, even after the expected
+     *                               requests had finished: the run is invalid
+     */
     public void shutdown() throws InterruptedException {
         workers.forEach(Worker::stop);
         for (Thread t : threads) {
             t.join();
+        }
+        // Only after every join is the answer final: no worker is left that could still fail.
+        throwIfAWorkerFailed();
+    }
+
+    private void throwIfAWorkerFailed() {
+        Throwable cause = failure.get();
+        if (cause != null) {
+            throw new IllegalStateException("A worker failed; the run is invalid", cause);
         }
     }
 

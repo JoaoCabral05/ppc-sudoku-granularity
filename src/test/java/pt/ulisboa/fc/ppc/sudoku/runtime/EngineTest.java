@@ -2,11 +2,14 @@ package pt.ulisboa.fc.ppc.sudoku.runtime;
 
 import org.HdrHistogram.Histogram;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import pt.ulisboa.fc.ppc.sudoku.metrics.LatencyRecorder;
 import pt.ulisboa.fc.ppc.sudoku.model.AnalysisTag;
 import pt.ulisboa.fc.ppc.sudoku.model.DifficultyClass;
 import pt.ulisboa.fc.ppc.sudoku.model.Puzzle;
+import pt.ulisboa.fc.ppc.sudoku.model.PuzzleTask;
 import pt.ulisboa.fc.ppc.sudoku.model.Request;
+import pt.ulisboa.fc.ppc.sudoku.policy.CostEstimate;
 import pt.ulisboa.fc.ppc.sudoku.policy.FixedG;
 import pt.ulisboa.fc.ppc.sudoku.policy.NeverSplit;
 import pt.ulisboa.fc.ppc.sudoku.policy.Policy;
@@ -109,11 +112,45 @@ class EngineTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> e.awaitCompleted(1, 10 * SECOND));
         assertTrue(System.nanoTime() - t0 < 5 * SECOND, "should fail fast, not wait for the timeout");
         assertInstanceOf(IllegalArgumentException.class, ex.getCause());
-        e.shutdown();
+        assertThrows(IllegalStateException.class, e::shutdown);
     }
 
     @Test
-    void requestsSentBeforeTheMeasuredPhaseAreLeftOutOfTotalsAndCounters() throws InterruptedException {
+    @Timeout(10)
+    void aWorkerThatFailsAfterTheExpectedCompletionsStillInvalidatesTheRun() throws InterruptedException {
+        // The second request makes the policy throw, after the first has already completed.
+        Policy failsOnSecond = new Policy() {
+            @Override
+            public int batchSize(CostEstimate workerCost) {
+                return 1;
+            }
+
+            @Override
+            public long splitBudgetNs(PuzzleTask task) {
+                if (task.id() == 1) {
+                    throw new IllegalArgumentException("broken policy");
+                }
+                return Long.MAX_VALUE;
+            }
+
+            @Override
+            public String name() {
+                return "failsOnSecond";
+            }
+        };
+        Engine e = new Engine(1, 10, failsOnSecond);
+        fill(e, 2, EASY, DifficultyClass.EASY);
+        e.start();
+        while (!e.queue().isEmpty()) {
+            Thread.sleep(1);
+        }
+        IllegalStateException ex = assertThrows(IllegalStateException.class, e::shutdown);
+        assertEquals(1, e.completed(), "the expected completion happened before the failure");
+        assertInstanceOf(IllegalArgumentException.class, ex.getCause());
+    }
+
+    @Test
+    void requestsSentBeforeTheMeasuredPhaseAreLeftOutOfTotalsAndCounters()throws InterruptedException {
         Engine e = new Engine(1, 100, new NeverSplit(1));
         long t0 = System.nanoTime();
         e.latencies().measureFrom(t0);
