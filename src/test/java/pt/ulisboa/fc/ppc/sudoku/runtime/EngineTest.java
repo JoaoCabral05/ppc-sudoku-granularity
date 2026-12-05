@@ -152,6 +152,11 @@ class EngineTest {
             }
 
             @Override
+            public long grainNs() {
+                return Long.MAX_VALUE;
+            }
+
+            @Override
             public String name() {
                 return "failsOnSecond";
             }
@@ -254,6 +259,11 @@ class EngineTest {
             @Override
             public long splitBudgetNs(PuzzleTask task) {
                 ran.add(task.id());
+                return Long.MAX_VALUE;
+            }
+
+            @Override
+            public long grainNs() {
                 return Long.MAX_VALUE;
             }
 

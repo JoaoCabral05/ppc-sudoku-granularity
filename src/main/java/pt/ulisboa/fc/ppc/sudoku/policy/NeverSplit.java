@@ -25,6 +25,11 @@ public final class NeverSplit implements Policy {
     }
 
     @Override
+    public long grainNs() {
+        return gNs;
+    }
+
+    @Override
     public String name() {
         return "neverSplit-" + gNs + "ns";
     }

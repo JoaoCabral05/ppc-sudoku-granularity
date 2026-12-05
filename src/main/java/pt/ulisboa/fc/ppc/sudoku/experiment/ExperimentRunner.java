@@ -1,12 +1,15 @@
 package pt.ulisboa.fc.ppc.sudoku.experiment;
 
 import org.HdrHistogram.Histogram;
+import pt.ulisboa.fc.ppc.sudoku.control.Controller;
+import pt.ulisboa.fc.ppc.sudoku.control.MetricsSnapshot;
 import pt.ulisboa.fc.ppc.sudoku.io.Pools;
 import pt.ulisboa.fc.ppc.sudoku.io.Pools.Entry;
 import pt.ulisboa.fc.ppc.sudoku.load.LoadGenerator;
 import pt.ulisboa.fc.ppc.sudoku.load.Schedule;
 import pt.ulisboa.fc.ppc.sudoku.metrics.LatencyRecorder;
 import pt.ulisboa.fc.ppc.sudoku.model.DifficultyClass;
+import pt.ulisboa.fc.ppc.sudoku.policy.Policy;
 import pt.ulisboa.fc.ppc.sudoku.runtime.Engine;
 
 import java.io.IOException;
@@ -20,8 +23,8 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Runs one experiment: warm-up, measured phase and drain, then writes one summary row, a timeline of
- * per-class latency every interval, and the configuration. Run one JVM per configuration so the JIT and
+ * Runs one experiment: warm-up, measured phase and drain, then writes one summary row, a timeline with
+ * one row per controller tick, and the configuration. The calling thread is the controller thread. Run one JVM per configuration so the JIT and
  * heap state of one run cannot affect the next.
  */
 public final class ExperimentRunner {
@@ -30,7 +33,8 @@ public final class ExperimentRunner {
             + "overloaded,throughput_per_s,easy_n,easy_p50_us,easy_p99_us,medium_n,medium_p50_us,medium_p99_us,"
             + "hard_n,hard_p50_us,hard_p99_us,all_p50_us,all_p99_us,all_max_us,batches,mean_batch,busy_ms,queue_ms,"
             + "send_late_p99_us,splits,parts_run,wasted_nodes,capped";
-    static final String TIMELINE_HEADER = "t_s,queue_len,easy_n,easy_p99_us,medium_n,medium_p99_us,hard_n,hard_p99_us";
+    static final String TIMELINE_HEADER = "t_s,g_ns,queue_len,parts_waiting,dropped,all_n,all_p99_us,"
+            + "easy_n,easy_p99_us,medium_n,medium_p99_us,hard_n,hard_p99_us";
 
     /** Summary of a finished run, as written to {@code runs.csv}. */
     public record Result(String row, boolean overloaded, long sent, long dropped, long completed) {}
@@ -39,7 +43,8 @@ public final class ExperimentRunner {
 
     public static Result run(RunConfig c, Map<DifficultyClass, List<Entry>> pools, Path resultsDir)
             throws IOException, InterruptedException {
-        Engine engine = new Engine(c.workers(), c.queueCapacity(), c.newPolicy(), c.partOrder());
+        Policy policy = c.newPolicy();
+        Engine engine = new Engine(c.workers(), c.queueCapacity(), policy, c.partOrder());
         List<Schedule.Item> items = Schedule.build(c.ratePattern(), c.mixPattern(), pools,
                 c.warmUpSeconds() + c.measureSeconds(), c.seed());
         engine.start();
@@ -50,21 +55,26 @@ public final class ExperimentRunner {
         LoadGenerator gen = new LoadGenerator(items, engine.queue(), start);
         Thread genThread = Thread.ofPlatform().name("load-generator").start(gen);
 
+        Controller controller = new Controller(engine, policy, gen::dropped, c.queueCapacity(), start);
         long intervalNs = c.intervalMs() * 1_000_000L;
         int queueAtEnd = 0;
         List<String> timeline = new ArrayList<>();
         timeline.add(TIMELINE_HEADER);
-        for (long tick = start + intervalNs; genThread.isAlive(); tick += intervalNs) {
-            sleepUntil(tick);
-            timeline.add(timelineRow((tick - start) / 1e9, engine.queue().size(), engine.latencies().interval()));
-            queueAtEnd = engine.queue().size();
-        }
-        genThread.join();
         boolean drained;
         try {
+            for (long tick = start + intervalNs; genThread.isAlive(); tick += intervalNs) {
+                sleepUntil(tick);
+                Controller.Tick t = controller.tick(tick);
+                timeline.add(timelineRow(t));
+                queueAtEnd = t.snapshot().queueLength();
+            }
+            genThread.join();
             drained = engine.awaitCompleted(gen.sent(), 60_000_000_000L);
         } finally {
-            engine.shutdown();   // also after a worker failure, or the remaining workers keep the JVM alive
+            // Also after a policy or worker failure, or the remaining threads keep the JVM alive.
+            gen.stop();
+            genThread.join();
+            engine.shutdown();
         }
 
         Map<DifficultyClass, Histogram> totals = engine.latencies().totals();
@@ -115,10 +125,13 @@ public final class ExperimentRunner {
                 Long.toString(e.capped()));
     }
 
-    private static String timelineRow(double t, int queueLen, Map<DifficultyClass, Histogram> interval) {
-        StringBuilder sb = new StringBuilder(fmt(t)).append(',').append(queueLen);
+    private static String timelineRow(Controller.Tick t) {
+        MetricsSnapshot s = t.snapshot();
+        StringBuilder sb = new StringBuilder(fmt(s.tNs() / 1e9)).append(',').append(t.gNs()).append(',')
+                .append(s.queueLength()).append(',').append(s.partsWaiting()).append(',').append(s.dropped())
+                .append(',').append(s.completed()).append(',').append(s.completed() == 0 ? "" : us(s.p99Ns()));
         for (DifficultyClass c : DifficultyClass.values()) {
-            Histogram h = interval.get(c);
+            Histogram h = t.byClass().get(c);
             sb.append(',').append(h.getTotalCount()).append(',')
                     .append(h.getTotalCount() == 0 ? "" : us(h.getValueAtPercentile(99)));
         }

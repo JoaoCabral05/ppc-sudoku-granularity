@@ -67,6 +67,11 @@ public final class Engine {
         return latencies;
     }
 
+    /** Split parts waiting to be taken. */
+    public int partsWaiting() {
+        return partsWaiting.get();
+    }
+
     /** Requests finished so far: solved, or ended with every part exhausted (an error). */
     public long completed() {
         return completed.sum();

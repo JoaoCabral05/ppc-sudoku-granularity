@@ -25,6 +25,11 @@ public final class FixedG implements Policy {
     }
 
     @Override
+    public long grainNs() {
+        return gNs;
+    }
+
+    @Override
     public String name() {
         return "fixedG-" + gNs + "ns";
     }

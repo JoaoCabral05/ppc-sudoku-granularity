@@ -10,7 +10,8 @@ import java.util.concurrent.locks.LockSupport;
 /**
  * Sends a schedule into a queue on time (open loop): each request goes out at its planned instant
  * whether or not the system keeps up, and a full queue drops it instead of blocking.
- * Runs on one thread; read the results only after that thread has finished.
+ * Runs on one thread. {@link #sent} and {@link #dropped} may be read while it runs; {@link #latenessNs}
+ * only after that thread has finished.
  */
 public final class LoadGenerator implements Runnable {
 
@@ -22,8 +23,9 @@ public final class LoadGenerator implements Runnable {
     private final long startNs;
     private final long[] latenessNs;
     private volatile boolean stopped;
-    private int sent;
-    private int dropped;
+    // Volatile so the controller can read them live; only the generator thread writes them.
+    private volatile int sent;
+    private volatile int dropped;
 
     /** {@code startNs} is the run's start on the {@link System#nanoTime()} clock. */
     public LoadGenerator(List<Schedule.Item> items, BlockingQueue<Request> queue, long startNs) {

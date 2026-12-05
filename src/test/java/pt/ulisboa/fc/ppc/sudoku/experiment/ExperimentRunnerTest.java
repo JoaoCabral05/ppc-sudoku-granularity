@@ -48,6 +48,11 @@ class ExperimentRunnerTest {
         List<String> timeline = Files.readAllLines(tmp.resolve("timeline/" + c.id() + ".csv"));
         assertEquals(ExperimentRunner.TIMELINE_HEADER, timeline.get(0));
         assertTrue(timeline.size() > 8, "about 13 ticks of 100 ms, got " + (timeline.size() - 1));
+        for (String row : timeline.subList(1, timeline.size())) {
+            String[] cells = row.split(",", -1);
+            assertEquals(ExperimentRunner.TIMELINE_HEADER.split(",").length, cells.length);
+            assertEquals("200000", cells[1], "G of the default fixedG run");
+        }
         assertTrue(Files.readAllLines(tmp.resolve("config/" + c.id() + ".txt")).contains("rate=2000.0"));
     }
 

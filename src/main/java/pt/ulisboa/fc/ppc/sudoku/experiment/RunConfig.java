@@ -44,7 +44,7 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
     public static RunConfig parse(String... args) {
         Map<String, String> v = new HashMap<>(Map.of(
                 "policy", "fixedG", "g", "200000", "workers", "8", "rate", "2000", "mix", "mixed",
-                "warmup", "10", "measure", "30", "seed", "1", "queue", "10000", "interval", "100"));
+                "warmup", "10", "measure", "30", "seed", "1", "queue", "10000", "interval", "50"));
         v.put("order", "parts");   // Map.of takes at most 10 pairs
         for (String a : args) {
             int eq = a.indexOf('=');
@@ -104,7 +104,8 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
 
     /**
      * Short unique name of the run, used for its output files and by the sweep to skip finished runs.
-     * The interval is left out: it only sets the timeline resolution, not what is measured.
+     * The interval (the controller period) is left out: a fixed policy ignores the controller, so for
+     * it the interval only sets the timeline resolution.
      */
     public String id() {
         // shortcut: rate and durations are rounded to whole units, so 30 s and 30.4 s share a name; fine while runs use whole seconds.
