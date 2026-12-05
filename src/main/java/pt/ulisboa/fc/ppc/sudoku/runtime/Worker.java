@@ -22,7 +22,8 @@ import java.util.concurrent.atomic.LongAdder;
  * {@link PartOrder} of the run. A search that runs longer than the policy's budget hands its shallowest branches to the parts
  * queue while other workers are free to take them and the request is below its part limit. Statistics
  * count only measured-phase requests (see {@link LatencyRecorder#isMeasured}); they are written only by
- * this thread, so read them after it has finished.
+ * this thread, so read them after it has finished. The {@code live} counters cover every phase and may be
+ * read at any time (by the controller).
  */
 final class Worker implements Runnable {
 
@@ -47,6 +48,13 @@ final class Worker implements Runnable {
     long partsRun;
     long wastedNodes;
     long capped;
+
+    // Only this worker writes them, so the non-atomic += on a volatile loses nothing; volatile lets the
+    // controller read them while the run goes on.
+    volatile long liveBusyNs;
+    volatile long liveQueueNs;
+    volatile long liveNodes;
+    volatile long liveWastedNodes;
 
     Worker(int id, BlockingQueue<Request> queue, Deque<SearchPart> parts, AtomicInteger partsWaiting, int workerCount,
            Policy policy, PartOrder order, LatencyRecorder latencies, LongAdder completed) {
@@ -86,9 +94,11 @@ final class Worker implements Runnable {
             if (n > 1) {
                 queue.drainTo(batch, n - 1);
             }
+            long takeNs = System.nanoTime() - t0;
+            liveQueueNs += takeNs;
             // A batch counts in the phase of its first request.
             if (latencies.isMeasured(first.intendedSendNs())) {
-                queueNs += System.nanoTime() - t0;
+                queueNs += takeNs;
                 batches++;
             }
             for (Request r : batch) {
@@ -163,6 +173,7 @@ final class Worker implements Runnable {
             }
         });
         long end = System.nanoTime();
+        liveBusyNs += end - start;
         if (measured) {
             busyNs += end - start;
         }
@@ -170,8 +181,12 @@ final class Worker implements Runnable {
 
         boolean stopped = outcome == Outcome.STOPPED;
         ctx.addWork(search.nodes(), search.guesses(), stopped);
-        if (stopped && measured) {
-            wastedNodes += search.nodes();
+        liveNodes += search.nodes();
+        if (stopped) {
+            liveWastedNodes += search.nodes();
+            if (measured) {
+                wastedNodes += search.nodes();
+            }
         }
         if (outcome == Outcome.SOLVED && ctx.trySolve(search.solution())) {
             latencies.record(id, r.tag().difficulty(), end - r.intendedSendNs(), measured);

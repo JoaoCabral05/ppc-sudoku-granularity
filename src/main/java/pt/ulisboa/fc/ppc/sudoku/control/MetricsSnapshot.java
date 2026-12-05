@@ -12,7 +12,12 @@ package pt.ulisboa.fc.ppc.sudoku.control;
  * @param queueCapacity  capacity of the submission queue
  * @param dropped        requests dropped because the queue was full, during the window
  * @param partsWaiting   split parts waiting at the end of the window
+ * @param busyNs         time the workers spent searching, during the window
+ * @param queueNs        time the workers spent taking new requests from the queue, during the window
+ * @param nodes          search nodes visited during the window
+ * @param wastedNodes    of those, nodes of parts stopped because another part had already solved the puzzle
  */
 public record MetricsSnapshot(long tNs, long windowNs, long completed, long p99Ns, int queueLength,
-                              int queueCapacity, long dropped, int partsWaiting) {
+                              int queueCapacity, long dropped, int partsWaiting, long busyNs, long queueNs,
+                              long nodes, long wastedNodes) {
 }

@@ -32,6 +32,12 @@ public final class Engine {
     private final List<Thread> threads = new ArrayList<>();
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
 
+    /**
+     * Work done so far by all workers, in every phase. Readable during the run; the fields are read one
+     * after the other, so they may be a few searches apart.
+     */
+    public record Work(long busyNs, long queueNs, long nodes, long wastedNodes) {}
+
     public Engine(int workerCount, int queueCapacity, Policy policy) {
         this(workerCount, queueCapacity, policy, PartOrder.PARTS_FIRST);
     }
@@ -65,6 +71,18 @@ public final class Engine {
 
     public LatencyRecorder latencies() {
         return latencies;
+    }
+
+    /** Work done so far; see {@link Work}. */
+    public Work work() {
+        long busy = 0, queue = 0, nodes = 0, wasted = 0;
+        for (Worker w : workers) {
+            busy += w.liveBusyNs;
+            queue += w.liveQueueNs;
+            nodes += w.liveNodes;
+            wasted += w.liveWastedNodes;
+        }
+        return new Work(busy, queue, nodes, wasted);
     }
 
     /** Split parts waiting to be taken. */

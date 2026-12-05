@@ -26,6 +26,7 @@ public final class Controller {
     private final long startNs;
     private long lastTickNs;
     private int lastDropped;
+    private Engine.Work lastWork = new Engine.Work(0, 0, 0, 0);
 
     /** {@code dropped} counts every request dropped so far; {@code startNs} is on the {@link System#nanoTime()} clock. */
     public Controller(Engine engine, Policy policy, IntSupplier dropped, int queueCapacity, long startNs) {
@@ -42,12 +43,16 @@ public final class Controller {
         Map<DifficultyClass, Histogram> byClass = engine.latencies().interval();
         Histogram all = LatencyRecorder.all(byClass);
         int droppedNow = dropped.getAsInt();
+        Engine.Work work = engine.work();
         long n = all.getTotalCount();
         MetricsSnapshot s = new MetricsSnapshot(nowNs - startNs, nowNs - lastTickNs, n,
                 n == 0 ? 0 : all.getValueAtPercentile(99), engine.queue().size(), queueCapacity,
-                droppedNow - lastDropped, engine.partsWaiting());
+                droppedNow - lastDropped, engine.partsWaiting(), work.busyNs() - lastWork.busyNs(),
+                work.queueNs() - lastWork.queueNs(), work.nodes() - lastWork.nodes(),
+                work.wastedNodes() - lastWork.wastedNodes());
         lastTickNs = nowNs;
         lastDropped = droppedNow;
+        lastWork = work;
         policy.onControlTick(s);
         return new Tick(s, byClass, policy.grainNs());
     }

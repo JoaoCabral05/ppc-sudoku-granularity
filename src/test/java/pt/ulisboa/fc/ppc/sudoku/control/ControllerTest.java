@@ -117,6 +117,32 @@ class ControllerTest {
     }
 
     @Test
+    void workDoneBetweenTwoTicksReachesThePolicy() throws InterruptedException {
+        Probe p = new Probe();
+        Engine e = new Engine(2, 100, new FixedG(1_000_000));
+        Controller c = new Controller(e, p, () -> 0, 100, 0);
+        e.start();
+        try {
+            for (int i = 0; i < 20; i++) {
+                e.queue().add(Request.of(i, EASY_PUZZLE, System.nanoTime(),
+                        new AnalysisTag(DifficultyClass.EASY, "test")));
+            }
+            assertTrue(e.awaitCompleted(20, 5_000 * MS));
+        } finally {
+            e.shutdown();
+        }
+        MetricsSnapshot first = c.tick(50 * MS).snapshot();
+        assertTrue(first.busyNs() > 0);
+        assertTrue(first.queueNs() > 0);
+        assertTrue(first.nodes() >= 20, "at least one node per puzzle, got " + first.nodes());
+        assertEquals(0, first.wastedNodes(), "nothing is wasted without splits");
+
+        MetricsSnapshot second = c.tick(100 * MS).snapshot();
+        assertEquals(0, second.busyNs());
+        assertEquals(0, second.nodes());
+    }
+
+    @Test
     void fixedPolicyKeepsItsGrain() {
         Policy f = new FixedG(300_000);
         Engine e = new Engine(1, 10, f);
