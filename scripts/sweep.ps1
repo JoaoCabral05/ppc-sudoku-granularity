@@ -3,13 +3,18 @@
 Runs the experiment grid, one JVM per run, appending each run to results/runs.csv.
 
 .DESCRIPTION
-Every combination of G x mix x rate x workers x seed is one run of ExperimentRunner in a fresh JVM, so
+Every combination of G x mix x rate x workers x seed (x direction, for aimd) is one run of ExperimentRunner in a fresh JVM, so
 the JIT and heap state of one run cannot affect the next. Runs are executed in a shuffled (seeded) order
 so slow drifts of the machine do not line up with one parameter. Runs whose config file already exists
 are skipped, so an interrupted sweep can be resumed by running the same command again.
 
+For -Policy aimd, -Gs is the starting G and -Target (the window p99 above which AIMD counts as congested,
+in ns) is required.
+
 .EXAMPLE
 powershell -File scripts\sweep.ps1 -Mixes easy -Rates 200000 -Seeds 1,2,3
+.EXAMPLE
+powershell -File scripts\sweep.ps1 -Policy aimd -Gs 1000000 -Mixes burst -Target 20000000 -Directions reversed,original
 #>
 param(
     [string]   $Policy  = "fixedG",
@@ -26,6 +31,14 @@ param(
     [double]   $Measure = 30,
     [int]      $Queue   = 10000,
     [int]      $OrderSeed = 42,
+    # Controller period in ms. Part of an aimd run's name; a fixed policy ignores it.
+    [int]      $Interval = 50,
+    # AIMD only (ignored by fixed policies): congestion direction(s), target p99, bounds and step of G, in ns.
+    [string[]] $Directions = @("reversed"),
+    [long]     $Target  = 0,
+    [long]     $GMin    = 100000,
+    [long]     $GMax    = 5000000,
+    [long]     $Step    = 100000,
     [string]   $JvmArgs = "-Xms4g -Xmx4g -XX:+UseG1GC",
     # CPUs the runs may use. Default: the 8 P-cores of the measurement PC (Core Ultra 9 275HX: logical
     # CPUs 0,1,10-13,22,23, read from Windows' efficiency classes) plus E-core 2 for the load generator,
@@ -35,6 +48,13 @@ param(
 $ErrorActionPreference = "Stop"
 function Expand([string[]] $values) { @($values | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' }) }
 $Gs = Expand $Gs; $Mixes = Expand $Mixes; $Rates = Expand $Rates; $Workers = Expand $Workers; $Seeds = Expand $Seeds; $Orders = Expand $Orders
+$Directions = Expand $Directions
+if ($Policy -eq "aimd") {
+    # Checked here so a missing target fails at once, not after the build and the first run.
+    if ($Target -le 0) { throw "-Policy aimd needs -Target (window p99 in ns, D28: 2x the p99 of the best fixed G)" }
+} else {
+    $Directions = @("reversed")   # not used by fixed policies; one value so the grid is not multiplied
+}
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
 if (-not $env:JAVA_HOME) { throw "JAVA_HOME is not set (it must point to a JDK 21)" }
@@ -56,9 +76,9 @@ if ($major -ne 65) { throw "Classes have class-file version $major, expected 65 
 $cp = "$snapshot;" + (Get-Content target\classpath.txt -Raw).Trim()
 
 $runs = @()
-foreach ($g in $Gs) { foreach ($mix in $Mixes) { foreach ($rate in $Rates) { foreach ($w in $Workers) { foreach ($seed in $Seeds) { foreach ($o in $Orders) {
-    $runs += [pscustomobject]@{ G = $g; Mix = $mix; Rate = $rate; Workers = $w; Seed = $seed; Order = $o }
-} } } } } }
+foreach ($g in $Gs) { foreach ($mix in $Mixes) { foreach ($rate in $Rates) { foreach ($w in $Workers) { foreach ($seed in $Seeds) { foreach ($o in $Orders) { foreach ($d in $Directions) {
+    $runs += [pscustomobject]@{ G = $g; Mix = $mix; Rate = $rate; Workers = $w; Seed = $seed; Order = $o; Direction = $d }
+} } } } } } }
 # Get-Random with a seed gives the same shuffled order every time the same grid is run.
 $order = @($runs | Get-Random -Count $runs.Count -SetSeed $OrderSeed)
 
@@ -77,6 +97,9 @@ foreach ($r in $order) {
     $round = { param($x) [math]::Round([double]$x, [MidpointRounding]::AwayFromZero) }
     $id = "{0}-g{1}-{2}-r{3}-w{4}-s{5}-wu{6}-m{7}-q{8}-o{9}" -f $Policy, $r.G, $r.Mix, (& $round $r.Rate), $r.Workers, $r.Seed,
         (& $round $Warmup), (& $round $Measure), $Queue, $r.Order
+    if ($Policy -eq "aimd") {
+        $id += "-d{0}-L{1}-gmin{2}-gmax{3}-a{4}-i{5}" -f $r.Direction, $Target, $GMin, $GMax, $Step, $Interval
+    }
     if (Test-Path "results\config\$id.txt") {
         Log ("{0} [{1}/{2}] skip {3} (already done)" -f (Get-Date -Format s), $i, $order.Count, $id)
         continue
@@ -84,7 +107,8 @@ foreach ($r in $order) {
     Log ("{0} [{1}/{2}] run  {3}" -f (Get-Date -Format s), $i, $order.Count, $id)
     $argsList = @($JvmArgs -split ' ') + @("-cp", $cp, "pt.ulisboa.fc.ppc.sudoku.experiment.ExperimentRunner",
         "policy=$Policy", "g=$($r.G)", "mix=$($r.Mix)", "rate=$($r.Rate)", "workers=$($r.Workers)",
-        "seed=$($r.Seed)", "warmup=$Warmup", "measure=$Measure", "queue=$Queue", "order=$($r.Order)")
+        "seed=$($r.Seed)", "warmup=$Warmup", "measure=$Measure", "queue=$Queue", "order=$($r.Order)",
+        "interval=$Interval", "direction=$($r.Direction)", "target=$Target", "gmin=$GMin", "gmax=$GMax", "step=$Step")
     Log ((& $java @argsList | Select-Object -Last 1) -join '')
     if ($LASTEXITCODE -ne 0) { throw "Run $id failed" }
 }
