@@ -57,6 +57,25 @@ class ExperimentRunnerTest {
     }
 
     @Test
+    void aimdRunLogsItsSettingsAndKeepsGWithinBounds() throws Exception {
+        RunConfig c = RunConfig.parse("policy=aimd", "g=1000000", "target=20000000", "gmin=200000", "gmax=4000000",
+                "workers=4", "rate=2000", "mix=burst", "warmup=0.3", "measure=1.5");
+        ExperimentRunner.Result r = ExperimentRunner.run(c, pools(), tmp);
+        assertEquals(r.sent(), r.completed());
+
+        String[] header = ExperimentRunner.RUNS_HEADER.split(",");
+        String[] row = Files.readAllLines(tmp.resolve("runs.csv")).get(1).split(",", -1);
+        assertEquals("reversed", row[List.of(header).indexOf("direction")]);
+        assertEquals("20000000", row[List.of(header).indexOf("target_ns")]);
+
+        List<String> timeline = Files.readAllLines(tmp.resolve("timeline/" + c.id() + ".csv"));
+        for (String line : timeline.subList(1, timeline.size())) {
+            long g = Long.parseLong(line.split(",")[1]);
+            assertTrue(g >= 200_000 && g <= 4_000_000, "G out of bounds: " + g);
+        }
+    }
+
+    @Test
     void secondRunAppendsToTheSameSummary() throws Exception {
         RunConfig a = RunConfig.parse("workers=2", "rate=500", "mix=easy", "warmup=0", "measure=0.5", "seed=1");
         RunConfig b = RunConfig.parse("workers=2", "rate=500", "mix=easy", "warmup=0", "measure=0.5", "seed=2");

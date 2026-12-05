@@ -32,7 +32,8 @@ public final class ExperimentRunner {
     static final String RUNS_HEADER = "run_id,policy,order,g_ns,workers,rate,mix,seed,measure_s,sent,dropped,completed,errors,"
             + "overloaded,throughput_per_s,easy_n,easy_p50_us,easy_p99_us,medium_n,medium_p50_us,medium_p99_us,"
             + "hard_n,hard_p50_us,hard_p99_us,all_p50_us,all_p99_us,all_max_us,batches,mean_batch,busy_ms,queue_ms,"
-            + "send_late_p99_us,splits,parts_run,wasted_nodes,capped";
+            + "send_late_p99_us,splits,parts_run,wasted_nodes,capped,interval_ms,direction,target_ns,g_min_ns,"
+            + "g_max_ns,step_ns";
     static final String TIMELINE_HEADER = "t_s,g_ns,queue_len,parts_waiting,dropped,all_n,all_p99_us,"
             + "easy_n,easy_p99_us,medium_n,medium_p99_us,hard_n,hard_p99_us";
 
@@ -122,7 +123,17 @@ public final class ExperimentRunner {
                 fmt(batches == 0 ? 0 : (double) all.getTotalCount() / batches), fmt(e.busyNs() / 1e6),
                 fmt(e.queueNs() / 1e6), late.length == 0 ? "0" : us(late[(int) (late.length * 0.99)]),
                 Long.toString(e.splits()), Long.toString(e.partsRun()), Long.toString(e.wastedNodes()),
-                Long.toString(e.capped()));
+                Long.toString(e.capped()), Integer.toString(c.intervalMs()), aimdCells(c));
+    }
+
+    /** The AIMD settings, or empty cells for a fixed policy, which does not use them. */
+    private static String aimdCells(RunConfig c) {
+        if (!c.policy().equals("aimd")) {
+            return ",,,,";
+        }
+        RunConfig.AimdParams a = c.aimd();
+        return String.join(",", a.direction(), Long.toString(a.targetNs()), Long.toString(a.gMinNs()),
+                Long.toString(a.gMaxNs()), Long.toString(a.stepNs()));
     }
 
     private static String timelineRow(Controller.Tick t) {

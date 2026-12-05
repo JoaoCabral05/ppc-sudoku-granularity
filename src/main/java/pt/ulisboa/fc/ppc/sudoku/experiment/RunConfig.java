@@ -3,6 +3,7 @@ package pt.ulisboa.fc.ppc.sudoku.experiment;
 import pt.ulisboa.fc.ppc.sudoku.load.MixPattern;
 import pt.ulisboa.fc.ppc.sudoku.load.MixPattern.Mix;
 import pt.ulisboa.fc.ppc.sudoku.load.RatePattern;
+import pt.ulisboa.fc.ppc.sudoku.policy.Aimd;
 import pt.ulisboa.fc.ppc.sudoku.policy.FixedG;
 import pt.ulisboa.fc.ppc.sudoku.policy.NeverSplit;
 import pt.ulisboa.fc.ppc.sudoku.policy.Policy;
@@ -15,11 +16,14 @@ import java.util.Map;
 
 /**
  * Everything that defines one run. Parsed from {@code key=value} arguments; unknown keys are rejected
- * so a typo cannot silently fall back to a default.
+ * so a typo cannot silently fall back to a default. For {@code aimd}, {@code g} is the starting G.
  */
 public record RunConfig(String policy, long gNs, int workers, double rate, String mix,
                         double warmUpSeconds, double measureSeconds, long seed, int queueCapacity, int intervalMs,
-                        String order) {
+                        String order, AimdParams aimd) {
+
+    /** Settings used only by the {@code aimd} policy. The target has no default: it must come from the pilot. */
+    public record AimdParams(String direction, long targetNs, long gMinNs, long gMaxNs, long stepNs) {}
 
     /** Easy-only load. */
     public static final Mix EASY = new Mix(1, 0, 0);
@@ -35,7 +39,7 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
             throw new IllegalArgumentException("Invalid run config: " + this);
         }
         // Record fields are assigned after this body, so validate through the parameters.
-        policyFor(policy, gNs);
+        policyFor(policy, gNs, aimd);
         orderFor(order);
         mixFor(mix, warmUpSeconds, measureSeconds);
     }
@@ -45,7 +49,9 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
         Map<String, String> v = new HashMap<>(Map.of(
                 "policy", "fixedG", "g", "200000", "workers", "8", "rate", "2000", "mix", "mixed",
                 "warmup", "10", "measure", "30", "seed", "1", "queue", "10000", "interval", "50"));
-        v.put("order", "parts");   // Map.of takes at most 10 pairs
+        // Map.of takes at most 10 pairs
+        v.putAll(Map.of("order", "parts", "direction", "reversed", "target", "0", "gmin", "100000",
+                "gmax", "5000000", "step", "100000"));
         for (String a : args) {
             int eq = a.indexOf('=');
             if (eq <= 0 || !v.containsKey(a.substring(0, eq))) {
@@ -56,18 +62,29 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
         return new RunConfig(v.get("policy"), Long.parseLong(v.get("g")), Integer.parseInt(v.get("workers")),
                 Double.parseDouble(v.get("rate")), v.get("mix"), Double.parseDouble(v.get("warmup")),
                 Double.parseDouble(v.get("measure")), Long.parseLong(v.get("seed")),
-                Integer.parseInt(v.get("queue")), Integer.parseInt(v.get("interval")), v.get("order"));
+                Integer.parseInt(v.get("queue")), Integer.parseInt(v.get("interval")), v.get("order"),
+                new AimdParams(v.get("direction"), Long.parseLong(v.get("target")), Long.parseLong(v.get("gmin")),
+                        Long.parseLong(v.get("gmax")), Long.parseLong(v.get("step"))));
     }
 
     public Policy newPolicy() {
-        return policyFor(policy, gNs);
+        return policyFor(policy, gNs, aimd);
     }
 
-    private static Policy policyFor(String policy, long gNs) {
+    private static Policy policyFor(String policy, long gNs, AimdParams a) {
         return switch (policy) {
             case "fixedG" -> new FixedG(gNs);
             case "neverSplit" -> new NeverSplit(gNs);
+            case "aimd" -> new Aimd(directionFor(a.direction()), gNs, a.targetNs(), a.gMinNs(), a.gMaxNs(), a.stepNs());
             default -> throw new IllegalArgumentException("Unknown policy: " + policy);
+        };
+    }
+
+    private static Aimd.Direction directionFor(String direction) {
+        return switch (direction) {
+            case "reversed" -> Aimd.Direction.REVERSED;
+            case "original" -> Aimd.Direction.ORIGINAL;
+            default -> throw new IllegalArgumentException("Unknown direction: " + direction);
         };
     }
 
@@ -104,19 +121,26 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
 
     /**
      * Short unique name of the run, used for its output files and by the sweep to skip finished runs.
-     * The interval (the controller period) is left out: a fixed policy ignores the controller, so for
-     * it the interval only sets the timeline resolution.
+     * A fixed policy ignores the controller, so its name leaves out the interval (for it, only the
+     * timeline resolution) and the AIMD settings; an {@code aimd} name has both.
      */
     public String id() {
         // shortcut: rate and durations are rounded to whole units, so 30 s and 30.4 s share a name; fine while runs use whole seconds.
-        return String.format(Locale.ROOT, "%s-g%d-%s-r%.0f-w%d-s%d-wu%.0f-m%.0f-q%d-o%s",
+        String id = String.format(Locale.ROOT, "%s-g%d-%s-r%.0f-w%d-s%d-wu%.0f-m%.0f-q%d-o%s",
                 policy, gNs, mix, rate, workers, seed, warmUpSeconds, measureSeconds, queueCapacity, order);
+        if (!policy.equals("aimd")) {
+            return id;
+        }
+        return id + String.format(Locale.ROOT, "-d%s-L%d-gmin%d-gmax%d-a%d-i%d", aimd.direction(), aimd.targetNs(),
+                aimd.gMinNs(), aimd.gMaxNs(), aimd.stepNs(), intervalMs);
     }
 
     /** The configuration as {@code key=value} lines, written next to the results. */
     public List<String> describe() {
         return List.of("policy=" + policy, "g=" + gNs, "workers=" + workers, "rate=" + rate, "mix=" + mix,
                 "warmup=" + warmUpSeconds, "measure=" + measureSeconds, "seed=" + seed,
-                "queue=" + queueCapacity, "interval=" + intervalMs, "order=" + order);
+                "queue=" + queueCapacity, "interval=" + intervalMs, "order=" + order,
+                "direction=" + aimd.direction(), "target=" + aimd.targetNs(), "gmin=" + aimd.gMinNs(),
+                "gmax=" + aimd.gMaxNs(), "step=" + aimd.stepNs());
     }
 }

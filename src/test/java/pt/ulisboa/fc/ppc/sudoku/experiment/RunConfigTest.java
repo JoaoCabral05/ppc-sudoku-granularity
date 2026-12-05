@@ -1,6 +1,7 @@
 package pt.ulisboa.fc.ppc.sudoku.experiment;
 
 import org.junit.jupiter.api.Test;
+import pt.ulisboa.fc.ppc.sudoku.policy.Aimd;
 import pt.ulisboa.fc.ppc.sudoku.policy.FixedG;
 import pt.ulisboa.fc.ppc.sudoku.policy.NeverSplit;
 import pt.ulisboa.fc.ppc.sudoku.runtime.PartOrder;
@@ -51,6 +52,27 @@ class RunConfigTest {
         assertThrows(IllegalArgumentException.class, () -> RunConfig.parse("policy=aimd"));
         assertThrows(IllegalArgumentException.class, () -> RunConfig.parse("g=0"));
         assertThrows(IllegalArgumentException.class, () -> RunConfig.parse("nokey"));
+    }
+
+    @Test
+    void aimdNeedsATargetAndNamesEverySettingThatChangesItsResult() {
+        assertThrows(IllegalArgumentException.class, () -> RunConfig.parse("policy=aimd", "g=1000000"));
+        assertThrows(IllegalArgumentException.class,
+                () -> RunConfig.parse("policy=aimd", "g=1000000", "target=20000000", "direction=sideways"));
+
+        RunConfig c = RunConfig.parse("policy=aimd", "g=1000000", "target=20000000", "direction=original");
+        Aimd a = assertInstanceOf(Aimd.class, c.newPolicy());
+        assertEquals("aimd-original", a.name());
+        assertEquals(1_000_000, a.grainNs());
+        assertTrue(c.id().endsWith("-doriginal-L20000000-gmin100000-gmax5000000-a100000-i50"), c.id());
+        assertNotEquals(c.id(), RunConfig.parse("policy=aimd", "g=1000000", "target=20000000",
+                "direction=original", "interval=100").id());
+        assertTrue(c.describe().contains("target=20000000"));
+    }
+
+    @Test
+    void fixedPolicyNamesDoNotChangeWithControllerSettings() {
+        assertEquals(RunConfig.parse().id(), RunConfig.parse("interval=100", "step=1", "direction=original").id());
     }
 
     @Test
