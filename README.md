@@ -88,12 +88,29 @@ $java = "$env:JAVA_HOME\bin\java.exe"
    | `warmup`, `measure` | durations in seconds | `10`, `30` |
    | `seed` | seed of the load schedule | `1` |
    | `queue` | submission queue capacity | `10000` |
-   | `interval` | time-series interval in ms | `100` |
+   | `interval` | controller period and time-series interval in ms | `50` |
+   | `order` | what a free worker takes first: `parts` (split parts) or `requests` | `parts` |
+   | `direction` | AIMD only: `reversed`, `original` or `queue` (see `policy/Aimd.java`) | `reversed` |
+   | `target`, `gmin`, `gmax`, `step` | AIMD only, in ns: target window p99 (not used by `queue`), bounds and step of G | `0`, `100000`, `5000000`, `100000` |
+
+   `policy=aimd` changes G at every controller tick, starting from `g`.
 
 3. **Run a grid** of experiments, one JVM per run, in a seeded shuffled order (an interrupted sweep resumes where it stopped):
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\sweep.ps1 -Policy fixedG -Mixes burst -Rates 2000 -Gs 200000,1000000 -Seeds 1,2,3
+   ```
+
+4. **Rerun the paper's experiments** (`-Set pilot`, `main` or `eval`; about 10 min, 6.5 h and 1.5 h):
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\paper-runs.ps1 -Set main
+   ```
+
+5. **Statistics and figures** (Python 3.11 with `pip install -r analysis/requirements.txt`):
+
+   ```powershell
+   python analysis/analyze.py      # analysis/out: summary.csv, tests.csv, fig_*.pdf, numbers.tex
    ```
 
 ### Output (`results/`)
@@ -115,14 +132,12 @@ src/main/java/pt/ulisboa/fc/ppc/sudoku/
   io/          dataset readers, difficulty pools
   solver/      Board, Solver (explicit-stack search, splitting), SolutionChecker
   load/        rate and mix patterns, Schedule, LoadGenerator
-  policy/      Policy, CostEstimate, FixedG, NeverSplit
-  runtime/     Engine, Worker, SearchPart
+  policy/      Policy, CostEstimate, FixedG, NeverSplit, Aimd
+  control/     Controller, MetricsSnapshot (the feedback loop of the adaptive policy)
+  runtime/     Engine, Worker, SearchPart, PartOrder
   metrics/     LatencyRecorder
   experiment/  Calibration, RunConfig, ExperimentRunner
-scripts/       download-data.sh, sweep.ps1
+scripts/       download-data.sh, sweep.ps1, paper-runs.ps1
+analysis/      analyze.py (statistics and figures), out/ (its output)
 data/          README.md (raw data and pools are generated, not versioned)
 ```
-
-## Status
-
-Implemented: solver with splitting, calibration and difficulty pools, open-loop load generator, worker pool with batching and splitting, metrics, experiment runner and sweeps. In progress: adaptive policies that change G at runtime (AIMD and a queue-length threshold rule) and the full statistical evaluation.

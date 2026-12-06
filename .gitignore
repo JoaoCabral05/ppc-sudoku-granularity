@@ -3,6 +3,8 @@ data/raw/
 
 # Generated
 target/
+__pycache__/
+analysis/out/
 results/
 data/pools/
 
