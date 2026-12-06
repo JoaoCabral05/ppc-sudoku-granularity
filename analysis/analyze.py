@@ -1,4 +1,4 @@
-"""Statistics, figures and the numbers quoted in the paper, from the result folders of the paper (not versioned; produced by scripts/paper-runs.ps1).
+"""Statistics, figures and the numbers quoted in the paper, from the committed results.
 
 Usage (from the project folder):  python analysis/analyze.py [OUT_DIR]      (default: analysis/out)
 Needs pandas, scipy and matplotlib (see analysis/requirements.txt).

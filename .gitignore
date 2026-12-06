@@ -5,8 +5,14 @@ data/raw/
 target/
 __pycache__/
 analysis/out/
-results/
-data/pools/
+results/*
+# Kept: the paper's run summaries; of the timelines, only the one in the G-over-time figure.
+!results/pilot-0612/
+!results/main-0612/
+!results/eval-v2/
+results/**/timeline/*
+!results/eval-v2/timeline/aimd-g1000000-burst-r2000-w8-s11-wu10-m30-q10000-oparts-dqueue-L9000000-gmin20000-gmax10000000-a100000-i50.csv
+results/**/err/
 
 # IDE / OS
 .idea/

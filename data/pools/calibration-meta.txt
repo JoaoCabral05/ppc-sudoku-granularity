@@ -1,0 +1,7 @@
+date=2026-11-09T18:03:14.625412400Z
+java=Eclipse Adoptium 21.0.13+9-LTS
+os=Windows 11 10.0 amd64
+availableProcessors=24
+args=data:data\raw perSource:3000 seed:1 warmUp:3000 repeats:3
+puzzles=16840
+measureSeconds=51.0

@@ -65,7 +65,7 @@ $cp = "target\classes;" + (Get-Content target\classpath.txt -Raw).Trim()
 $java = "$env:JAVA_HOME\bin\java.exe"
 ```
 
-1. **Calibrate** the solving cost of a sample of puzzles (single thread), then build the difficulty pools:
+1. **Calibrate** (skip this step to reuse the committed pools of the paper; it overwrites them) the solving cost of a sample of puzzles (single thread), then build the difficulty pools:
 
    ```powershell
    & $java -cp $cp pt.ulisboa.fc.ppc.sudoku.experiment.Calibration   # data/pools/calibration.csv
@@ -113,6 +113,10 @@ $java = "$env:JAVA_HOME\bin\java.exe"
    python analysis/analyze.py      # analysis/out: summary.csv, tests.csv, fig_*.pdf, numbers.tex
    ```
 
+### The paper's results
+
+Committed in `results/pilot-0612`, `results/main-0612` (seeds 1–10) and `results/eval-v2` (seeds 11–20): `runs.csv`, `config/`, and the commit (`HEAD.txt`) and uncommitted change (`code.diff`) each set was run with. Of the timelines (28 MB) only the run in the G-over-time figure is committed. The difficulty pools used are in `data/pools/`. Measurement PC: Intel Core Ultra 9 275HX, 32 GB, Windows 11, JDK 21.0.13, mains power, high-performance plan, runs pinned to the 8 P-cores plus one E-core for the load generator.
+
 ### Output (`results/`)
 
 | File | Content |
@@ -139,5 +143,6 @@ src/main/java/pt/ulisboa/fc/ppc/sudoku/
   experiment/  Calibration, RunConfig, ExperimentRunner
 scripts/       download-data.sh, sweep.ps1, paper-runs.ps1
 analysis/      analyze.py (statistics and figures), out/ (its output)
-data/          README.md (raw data and pools are generated, not versioned)
+data/          README.md, pools/ (the difficulty pools used; raw data is downloaded, not versioned)
+results/       the paper's run summaries (other result folders are not versioned)
 ```

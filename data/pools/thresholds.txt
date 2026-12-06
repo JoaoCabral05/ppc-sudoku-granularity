@@ -1,0 +1,6 @@
+rule=EASY: guesses <= p50; MEDIUM: <= p90; HARD: > p90 (nearest rank, calibration sample)
+easyMax=158
+mediumMax=2458
+easy=8420
+medium=6736
+hard=1684
