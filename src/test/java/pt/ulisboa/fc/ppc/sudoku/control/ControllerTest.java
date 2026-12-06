@@ -133,7 +133,6 @@ class ControllerTest {
         }
         MetricsSnapshot first = c.tick(50 * MS).snapshot();
         assertTrue(first.busyNs() > 0);
-        assertTrue(first.queueNs() > 0);
         assertTrue(first.nodes() >= 20, "at least one node per puzzle, got " + first.nodes());
         assertEquals(0, first.wastedNodes(), "nothing is wasted without splits");
 

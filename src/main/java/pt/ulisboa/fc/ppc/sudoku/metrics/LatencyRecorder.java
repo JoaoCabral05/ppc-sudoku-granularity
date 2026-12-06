@@ -12,21 +12,31 @@ import java.util.Map;
  * Every sample reaches the interval histograms (timeline, controller); only samples of requests sent in
  * the measured phase reach the totals. {@link #record} may be called concurrently, each worker only with
  * its own index; {@link #interval} from a single reader thread; {@link #totals} only after the workers stopped.
+ * The histograms {@link #interval} returns are reused by its next call: read them before calling it again.
  */
 public final class LatencyRecorder {
 
     /** Latencies above this are recorded as this value; a run that reaches it is already overloaded. */
     public static final long HIGHEST_NS = 60_000_000_000L;
-    private static final int DIGITS = 3;
+    /** Significant decimal digits kept by every latency histogram. */
+    public static final int DIGITS = 3;
 
     private final Recorder[][] recorders;   // [worker][class]
     private final Histogram[][] measured;   // [worker][class], each written only by its worker
+    // Reused by interval(): a fresh set every tick (~220 KB each) would add GC pauses to the latencies measured.
+    private final Histogram[][] lastInterval;  // [worker][class], the reader's own
+    private final Histogram[] merged;          // [class]
     private volatile long measureFromNs = Long.MIN_VALUE;
 
     public LatencyRecorder(int workers) {
         int classes = DifficultyClass.values().length;
         recorders = new Recorder[workers][classes];
         measured = new Histogram[workers][classes];
+        lastInterval = new Histogram[workers][classes];
+        merged = new Histogram[classes];
+        for (int c = 0; c < classes; c++) {
+            merged[c] = newHistogram();
+        }
         for (int w = 0; w < workers; w++) {
             for (int c = 0; c < classes; c++) {
                 recorders[w][c] = new Recorder(HIGHEST_NS, DIGITS);
@@ -61,11 +71,14 @@ public final class LatencyRecorder {
     public Map<DifficultyClass, Histogram> interval() {
         Map<DifficultyClass, Histogram> out = new EnumMap<>(DifficultyClass.class);
         for (DifficultyClass c : DifficultyClass.values()) {
-            Histogram merged = newHistogram();
-            for (Recorder[] perWorker : recorders) {
-                merged.add(perWorker[c.ordinal()].getIntervalHistogram());
+            Histogram m = merged[c.ordinal()];
+            m.reset();
+            for (int w = 0; w < recorders.length; w++) {
+                // Hands back the histogram of the previous call to be filled again instead of allocating one.
+                lastInterval[w][c.ordinal()] = recorders[w][c.ordinal()].getIntervalHistogram(lastInterval[w][c.ordinal()]);
+                m.add(lastInterval[w][c.ordinal()]);
             }
-            out.put(c, merged);
+            out.put(c, m);
         }
         return out;
     }

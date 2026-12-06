@@ -91,4 +91,20 @@ class LatencyRecorderTest {
         assertEquals((long) workers * each, seen);
         assertEquals((long) workers * each, rec.totals().get(EASY).getTotalCount());
     }
+
+    @Test
+    void intervalReusesItsHistogramsWithoutCarryingOldValues() {
+        LatencyRecorder rec = new LatencyRecorder(2);
+        rec.record(0, EASY, 1_000, true);
+        rec.record(1, EASY, 3_000, true);
+        Histogram first = rec.interval().get(EASY);
+        assertEquals(2, first.getTotalCount());
+
+        rec.record(1, EASY, 5_000, true);
+        Histogram second = rec.interval().get(EASY);
+        assertSame(first, second, "no new histogram per tick");
+        assertEquals(1, second.getTotalCount());
+        assertEquals(5_000, second.getMaxValue(), 5);
+        assertEquals(0, rec.interval().get(EASY).getTotalCount());
+    }
 }
