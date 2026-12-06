@@ -35,10 +35,10 @@ public final class Aimd implements Policy {
 
     /**
      * @param targetNs window p99 above which the system counts as congested
-     * @param stepNs   additive step of G
+     * @param stepNs   additive step of G; at least 4 ns, so the quarter step is never 0
      */
     public Aimd(Direction direction, long initialGNs, long targetNs, long gMinNs, long gMaxNs, long stepNs) {
-        if (gMinNs <= 0 || gMinNs > initialGNs || initialGNs > gMaxNs || targetNs <= 0 || stepNs <= 0) {
+        if (gMinNs <= 0 || gMinNs > initialGNs || initialGNs > gMaxNs || targetNs <= 0 || stepNs < 4) {
             throw new IllegalArgumentException("Invalid AIMD parameters: g=" + initialGNs + " target=" + targetNs
                     + " gMin=" + gMinNs + " gMax=" + gMaxNs + " step=" + stepNs);
         }
@@ -68,7 +68,7 @@ public final class Aimd implements Policy {
     @Override
     public void onControlTick(MetricsSnapshot w) {
         // A window where nothing completed but work waits is a stall, not a calm window.
-        boolean slow = w.completed() > 0 ? w.p99Ns() > targetNs : w.queueLength() > 0;
+        boolean slow = w.completed() > 0 ? w.p99Ns() > targetNs : w.queueLength() > 0 || w.partsWaiting() > 0;
         boolean congested = slow || w.dropped() > 0;
         boolean growing = w.queueLength() > lastQueueLength && w.queueLength() > GROWTH_FLOOR * w.queueCapacity();
         long g = gNs;
@@ -81,6 +81,10 @@ public final class Aimd implements Policy {
     }
 
     private static boolean highOverhead(MetricsSnapshot w) {
+        // Busy time and nodes arrive when a search ends: a window where none ended says nothing about overhead.
+        if (w.busyNs() == 0 || w.nodes() == 0) {
+            return false;
+        }
         return w.queueNs() > QUEUE_OVERHEAD * w.busyNs() || w.wastedNodes() > WASTED_SHARE * w.nodes();
     }
 

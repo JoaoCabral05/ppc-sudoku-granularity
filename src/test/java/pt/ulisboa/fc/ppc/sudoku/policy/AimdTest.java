@@ -68,6 +68,21 @@ class AimdTest {
     }
 
     @Test
+    void aWindowWithNoCompletionsAndOnlyPartsWaitingIsAStallToo() {
+        Aimd a = aimd(Direction.REVERSED);
+        a.onControlTick(new MetricsSnapshot(0, 50 * MS, 0, 0, 0, CAPACITY, 0, 4, 0, 0, 0, 0));
+        assertEquals(2 * MS, a.grainNs());
+    }
+
+    @Test
+    void originalTreatsAWindowWhereNoSearchEndedAsLowOverhead() {
+        Aimd a = aimd(Direction.ORIGINAL);
+        // A batch was taken (queue time) but no search ended yet (busy time and nodes still 0).
+        a.onControlTick(new MetricsSnapshot(0, 50 * MS, 100, TARGET / 2, 0, CAPACITY, 0, 0, 0, 1 * MS, 0, 0));
+        assertEquals(1_025 * US, a.grainNs());
+    }
+
+    @Test
     void originalHalvesGWhenCongestedAndGrowsFasterWhenOverheadIsHigh() {
         Aimd a = aimd(Direction.ORIGINAL);
         a.onControlTick(window(TARGET + 1, 0));
@@ -124,6 +139,6 @@ class AimdTest {
         assertThrows(IllegalArgumentException.class, () -> new Aimd(Direction.REVERSED, MS, 0, US, 5 * MS, US));
         assertThrows(IllegalArgumentException.class, () -> new Aimd(Direction.REVERSED, MS, TARGET, 2 * MS, 5 * MS, US));
         assertThrows(IllegalArgumentException.class, () -> new Aimd(Direction.REVERSED, 6 * MS, TARGET, US, 5 * MS, US));
-        assertThrows(IllegalArgumentException.class, () -> new Aimd(Direction.REVERSED, MS, TARGET, US, 5 * MS, 0));
+        assertThrows(IllegalArgumentException.class, () -> new Aimd(Direction.REVERSED, MS, TARGET, US, 5 * MS, 3));
     }
 }
