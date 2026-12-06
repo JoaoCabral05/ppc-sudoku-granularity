@@ -114,6 +114,11 @@ final class Worker implements Runnable {
             return false;
         }
         partsWaiting.decrementAndGet();
+        if (part.request().ctx().isSolved()) {
+            // Another part already won: nothing to search, so only settle this part.
+            part.request().ctx().endPart();
+            return true;
+        }
         if (latencies.isMeasured(part.request().intendedSendNs())) {
             partsRun++;
         }
@@ -129,6 +134,8 @@ final class Worker implements Runnable {
     private Request poll() {
         try {
             // A bounded wait, so the worker notices stop() and new parts even when the queue stays empty.
+            // shortcut: on Windows this 1 ms wait lasts ~15 ms and a new part does not wake it, so a part
+            // can wait that long for an idle worker when no request arrives; wake idle workers on a split if the pilot shows it matters.
             return queue.poll(1, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -141,16 +148,18 @@ final class Worker implements Runnable {
     private void execute(Request r, Search search) {
         RequestContext ctx = r.ctx();
         boolean measured = latencies.isMeasured(r.intendedSendNs());
-        long budget = policy.splitBudgetNs(r);
+        boolean maySplit = policy.splitBudgetNs(r) != Long.MAX_VALUE;
         long start = System.nanoTime();
         long[] lastSplit = {start};
         SolveControl control = nodes -> {
             if (ctx.isSolved()) {
                 return SolveControl.Decision.STOP;
             }
-            if (budget != Long.MAX_VALUE) {
+            if (maySplit) {
+                // Read at every check, so a G changed by the controller also reaches searches already running.
+                long budget = policy.splitBudgetNs(r);
                 long now = System.nanoTime();
-                // Split only if someone could take the part: at high load a split is pure overhead.
+                // Split only while fewer parts wait than there are workers; more would just queue.
                 if (now - lastSplit[0] > budget && partsWaiting.get() < workerCount) {
                     if (ctx.tryReservePart()) {
                         lastSplit[0] = now;
@@ -193,7 +202,8 @@ final class Worker implements Runnable {
             completed.increment();
         }
         if (ctx.endPart() && !ctx.isSolved()) {
-            // Every part ended without a solution: an unsolvable puzzle or a lost branch.
+            // Every part ended without a solution: an unsolvable puzzle or a lost branch. Counted in every
+            // phase, unlike the other statistics: one error anywhere makes the whole run invalid.
             errors++;
             completed.increment();
         }

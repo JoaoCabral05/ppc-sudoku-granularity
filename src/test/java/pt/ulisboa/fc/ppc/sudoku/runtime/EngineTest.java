@@ -292,6 +292,31 @@ class EngineTest {
     }
 
     @Test
+    @Timeout(10)
+    void aPartOfAnAlreadySolvedRequestIsSettledWithoutSearching() throws InterruptedException {
+        Engine e = new Engine(1, 10, new FixedG(1_000_000));
+        Request solved = Request.of(0, HARD, System.nanoTime(), new AnalysisTag(DifficultyClass.HARD, "test"));
+        Board b = Board.of(HARD);
+        int cell = 0;
+        while (b.get(cell) != 0) {
+            cell++;
+        }
+        e.addPart(solved, new Solver.Part(b, cell, b.candidates(cell)));
+        solved.ctx().trySolve(HARD);         // another part won before this one was taken
+        solved.ctx().endPart();              // the winner's own part
+        e.start();
+        long deadline = System.nanoTime() + 5 * SECOND;
+        while (solved.ctx().outstandingParts() > 0) {
+            assertTrue(System.nanoTime() < deadline, "the waiting part was never settled");
+            Thread.sleep(1);
+        }
+        e.shutdown();
+        assertEquals(0, e.partsRun(), "a settled part is not a part that ran");
+        assertEquals(0, e.wastedNodes());
+        assertEquals(0, e.errors());
+    }
+
+    @Test
     void partsFirstRunsTheWaitingPartBeforeTheNewRequest() throws InterruptedException {
         assertEquals(List.of(1L, 0L), firstRun(PartOrder.PARTS_FIRST));
     }
