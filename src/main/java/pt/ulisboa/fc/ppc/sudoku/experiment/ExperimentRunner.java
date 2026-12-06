@@ -44,6 +44,11 @@ public final class ExperimentRunner {
 
     public static Result run(RunConfig c, Map<DifficultyClass, List<Entry>> pools, Path resultsDir)
             throws IOException, InterruptedException {
+        Path runs = resultsDir.resolve("runs.csv");
+        // Checked before the run, so a stale results file costs nothing instead of a finished run.
+        if (Files.exists(runs) && Files.size(runs) > 0 && !Files.readAllLines(runs).get(0).equals(RUNS_HEADER)) {
+            throw new IllegalStateException(runs + " has an older header; move the old results away first");
+        }
         Policy policy = c.newPolicy();
         Engine engine = new Engine(c.workers(), c.queueCapacity(), policy, c.partOrder());
         List<Schedule.Item> items = Schedule.build(c.ratePattern(), c.mixPattern(), pools,
@@ -80,18 +85,18 @@ public final class ExperimentRunner {
 
         Map<DifficultyClass, Histogram> totals = engine.latencies().totals();
         boolean overloaded = gen.dropped() > 0 || !drained || queueAtEnd > c.queueCapacity() / 2;
-        String row = summaryRow(c, gen, engine, totals, overloaded);
+        long warmUpNs = (long) (c.warmUpSeconds() * 1e9);
+        int warmUpItems = (int) items.stream().filter(i -> i.offsetNs() < warmUpNs).count();
+        String row = summaryRow(c, gen, warmUpItems, engine, totals, overloaded);
 
         Files.createDirectories(resultsDir.resolve("timeline"));
         Files.createDirectories(resultsDir.resolve("config"));
-        Path runs = resultsDir.resolve("runs.csv");
-        if (!Files.exists(runs)) {
+        if (!Files.exists(runs) || Files.size(runs) == 0) {
             Files.write(runs, List.of(RUNS_HEADER));
-        } else if (!Files.readAllLines(runs).get(0).equals(RUNS_HEADER)) {
-            throw new IllegalStateException(runs + " has an older header; move the old results away first");
         }
-        Files.write(runs, List.of(row), StandardOpenOption.APPEND);
         Files.write(resultsDir.resolve("timeline/" + c.id() + ".csv"), timeline);
+        Files.write(runs, List.of(row), StandardOpenOption.APPEND);
+        // Last: sweep.ps1 treats the config file (or the run id in runs.csv) as "this run is done".
         Files.write(resultsDir.resolve("config/" + c.id() + ".txt"), c.describe());
         return new Result(row, overloaded, gen.sent(), gen.dropped(), engine.completed());
     }
@@ -100,17 +105,20 @@ public final class ExperimentRunner {
     public static void main(String[] args) throws Exception {
         RunConfig c = RunConfig.parse(args);
         Result r = run(c, Pools.read(Path.of("data/pools")), Path.of("results"));
-        System.out.println(RUNS_HEADER);
-        System.out.println(r.row());
         if (r.overloaded()) {
             System.out.println("WARNING: overloaded run (drops, queue not drained, or queue over half full)");
         }
+        // The row comes last: sweep.ps1 logs only the last line.
+        System.out.println(RUNS_HEADER);
+        System.out.println(r.row());
     }
 
-    private static String summaryRow(RunConfig c, LoadGenerator gen, Engine e, Map<DifficultyClass, Histogram> t,
-                                     boolean overloaded) {
+    /** {@code warmUpItems}: how many scheduled requests fall in the warm-up, left out of the send lateness. */
+    private static String summaryRow(RunConfig c, LoadGenerator gen, int warmUpItems, Engine e,
+                                     Map<DifficultyClass, Histogram> t, boolean overloaded) {
         Histogram all = LatencyRecorder.all(t);
-        long[] late = gen.latenessNs();
+        long[] attempted = gen.latenessNs();
+        long[] late = Arrays.copyOfRange(attempted, Math.min(warmUpItems, attempted.length), attempted.length);
         Arrays.sort(late);
         long batches = e.batches();
         return String.join(",", c.id(), c.policy(), c.order(), Long.toString(c.gNs()), Integer.toString(c.workers()),

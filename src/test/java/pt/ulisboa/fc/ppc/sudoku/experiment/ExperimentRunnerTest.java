@@ -76,6 +76,16 @@ class ExperimentRunnerTest {
     }
 
     @Test
+    void anOldSummaryHeaderIsRejectedBeforeTheRunStarts() throws Exception {
+        Files.write(tmp.resolve("runs.csv"), List.of("run_id,policy"));
+        RunConfig c = RunConfig.parse("workers=2", "rate=500", "mix=easy", "warmup=0", "measure=5");
+        long t0 = System.nanoTime();
+        assertThrows(IllegalStateException.class, () -> ExperimentRunner.run(c, pools(), tmp));
+        assertTrue(System.nanoTime() - t0 < 2_000_000_000L, "must fail before the 5 s run, not after it");
+        assertFalse(Files.exists(tmp.resolve("config/" + c.id() + ".txt")));
+    }
+
+    @Test
     void secondRunAppendsToTheSameSummary() throws Exception {
         RunConfig a = RunConfig.parse("workers=2", "rate=500", "mix=easy", "warmup=0", "measure=0.5", "seed=1");
         RunConfig b = RunConfig.parse("workers=2", "rate=500", "mix=easy", "warmup=0", "measure=0.5", "seed=2");

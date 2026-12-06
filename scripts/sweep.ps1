@@ -52,6 +52,9 @@ $Directions = Expand $Directions
 if ($Policy -eq "aimd") {
     # Checked here so a missing target fails at once, not after the build and the first run.
     if ($Target -le 0) { throw "-Policy aimd needs -Target (window p99 in ns, D28: 2x the p99 of the best fixed G)" }
+    if ($GMin -le 0 -or $Step -lt 4) { throw "-GMin must be positive and -Step at least 4 ns" }
+    $outside = @($Gs | Where-Object { [long]$_ -lt $GMin -or [long]$_ -gt $GMax })
+    if ($outside) { throw "Starting G outside [-GMin, -GMax] = [$GMin, $GMax]: $($outside -join ', ') (give -Gs)" }
 } else {
     $Directions = @("reversed")   # not used by fixed policies; one value so the grid is not multiplied
 }
@@ -91,6 +94,7 @@ function Log([string] $line) { Write-Output $line; [System.IO.File]::AppendAllTe
 if ($Affinity) { [System.Diagnostics.Process]::GetCurrentProcess().ProcessorAffinity = [IntPtr][long]$Affinity }
 Log ("{0} affinity {1}" -f (Get-Date -Format s), $(if ($Affinity) { $Affinity } else { "none" }))
 $i = 0
+$failed = 0
 foreach ($r in $order) {
     $i++
     # Must match RunConfig.id(); AwayFromZero rounds halves like Java's %.0f (PowerShell's default rounds to even).
@@ -100,7 +104,9 @@ foreach ($r in $order) {
     if ($Policy -eq "aimd") {
         $id += "-d{0}-L{1}-gmin{2}-gmax{3}-a{4}-i{5}" -f $r.Direction, $Target, $GMin, $GMax, $Step, $Interval
     }
-    if (Test-Path "results\config\$id.txt") {
+    # Done = its config file exists (written last), or its row is already in runs.csv (a crash just before the config).
+    $inRuns = (Test-Path "results\runs.csv") -and (Select-String -Path "results\runs.csv" -Pattern ("^" + [regex]::Escape($id) + ",") -Quiet)
+    if ((Test-Path "results\config\$id.txt") -or $inRuns) {
         Log ("{0} [{1}/{2}] skip {3} (already done)" -f (Get-Date -Format s), $i, $order.Count, $id)
         continue
     }
@@ -109,7 +115,22 @@ foreach ($r in $order) {
         "policy=$Policy", "g=$($r.G)", "mix=$($r.Mix)", "rate=$($r.Rate)", "workers=$($r.Workers)",
         "seed=$($r.Seed)", "warmup=$Warmup", "measure=$Measure", "queue=$Queue", "order=$($r.Order)",
         "interval=$Interval", "direction=$($r.Direction)", "target=$Target", "gmin=$GMin", "gmax=$GMax", "step=$Step")
-    Log ((& $java @argsList | Select-Object -Last 1) -join '')
-    if ($LASTEXITCODE -ne 0) { throw "Run $id failed" }
+    # Java's error output goes to a file per run, so a failed run can be diagnosed after the night. With "Stop",
+    # PowerShell 5 would turn the first error line into an exception, so it is relaxed for this one call.
+    New-Item -ItemType Directory -Force results\err | Out-Null
+    $errFile = "results\err\$id.txt"
+    $ErrorActionPreference = "Continue"
+    $last = (& $java @argsList 2> $errFile | Select-Object -Last 1) -join ''
+    $exit = $LASTEXITCODE
+    $ErrorActionPreference = "Stop"
+    Log $last
+    # One failed run must not cost the rest of an overnight sweep: log it and go on.
+    if ($exit -ne 0) {
+        $failed++
+        Log ("{0} FAILED {1} (exit code {2}, see {3})" -f (Get-Date -Format s), $id, $exit, $errFile)
+    } elseif ((Get-Item $errFile).Length -eq 0) {
+        Remove-Item $errFile
+    }
 }
-Log ("{0} sweep finished: {1} runs" -f (Get-Date -Format s), $order.Count)
+Log ("{0} sweep finished: {1} runs, {2} failed" -f (Get-Date -Format s), $order.Count, $failed)
+if ($failed -gt 0) { exit 1 }

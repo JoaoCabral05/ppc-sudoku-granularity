@@ -36,7 +36,10 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
     public RunConfig {
         if (gNs <= 0 || workers <= 0 || rate <= 0 || warmUpSeconds < 0 || measureSeconds <= 0
                 || queueCapacity <= 0 || intervalMs <= 0) {
-            throw new IllegalArgumentException("Invalid run config: " + this);
+            // Not "this": the fields are not assigned yet, so it would print the defaults.
+            throw new IllegalArgumentException("Invalid run config: g=" + gNs + " workers=" + workers + " rate=" + rate
+                    + " warmup=" + warmUpSeconds + " measure=" + measureSeconds + " queue=" + queueCapacity
+                    + " interval=" + intervalMs);
         }
         // Record fields are assigned after this body, so validate through the parameters.
         policyFor(policy, gNs, aimd);
