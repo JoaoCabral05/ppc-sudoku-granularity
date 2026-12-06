@@ -71,6 +71,14 @@ class RunConfigTest {
     }
 
     @Test
+    void queueDirectionGetsTheWorkerCount() {
+        RunConfig c = RunConfig.parse("policy=aimd", "g=1000000", "target=20000000", "direction=queue", "workers=8");
+        Aimd a = assertInstanceOf(Aimd.class, c.newPolicy());
+        assertEquals("aimd-queue", a.name());
+        assertTrue(c.id().contains("-dqueue-"), c.id());
+    }
+
+    @Test
     void fixedPolicyNamesDoNotChangeWithControllerSettings() {
         assertEquals(RunConfig.parse().id(), RunConfig.parse("interval=100", "step=1", "direction=original").id());
     }

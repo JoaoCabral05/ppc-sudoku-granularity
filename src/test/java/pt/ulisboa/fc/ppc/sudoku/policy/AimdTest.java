@@ -125,6 +125,20 @@ class AimdTest {
     }
 
     @Test
+    void queueDirectionGrowsGUnderABacklogAndShrinksItOtherwiseWhateverTheLatency() {
+        Aimd a = new Aimd(Direction.QUEUE, 1 * MS, TARGET, 100 * US, 5 * MS, 100 * US, 8);
+        a.onControlTick(window(TARGET * 100, 8));                 // p99 far over target, but no backlog
+        assertEquals(900 * US, a.grainNs());
+        a.onControlTick(window(0, 9));                            // more queued than workers: backlog
+        assertEquals(1_800 * US, a.grainNs());
+        a.onControlTick(withDrops(window(0, 0), 1));              // a drop is a backlog too
+        assertEquals(3_600 * US, a.grainNs());
+        assertEquals("aimd-queue", a.name());
+        assertThrows(IllegalArgumentException.class,
+                () -> new Aimd(Direction.QUEUE, MS, TARGET, US, 5 * MS, US), "QUEUE needs the worker count");
+    }
+
+    @Test
     void batchesUseTheCurrentG() {
         Aimd a = aimd(Direction.REVERSED);
         CostEstimate cost = new CostEstimate();

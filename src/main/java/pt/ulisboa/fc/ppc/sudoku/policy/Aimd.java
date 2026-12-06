@@ -15,7 +15,12 @@ public final class Aimd implements Policy {
         /** Congested: double G (fewer splits and queue operations). Calm: shrink G by the step. */
         REVERSED,
         /** Congested: halve G (split hard puzzles sooner). Calm: grow G by the step if overhead is high, else by a quarter step. */
-        ORIGINAL
+        ORIGINAL,
+        /**
+         * Like REVERSED, but congestion is a backlog (more requests queued than workers, or a drop), not p99 over
+         * the target: under a backlog every worker is busy, so a split part only waits and adds overhead.
+         */
+        QUEUE
     }
 
     /** Original direction: queue time above this share of busy time counts as high overhead. */
@@ -31,6 +36,7 @@ public final class Aimd implements Policy {
     private final long gMaxNs;
     private final long stepNs;
     private volatile long gNs;
+    private final int workers;     // QUEUE only: a longer queue than this is a backlog
     private int lastQueueLength;   // controller thread only
 
     /**
@@ -38,7 +44,13 @@ public final class Aimd implements Policy {
      * @param stepNs   additive step of G; at least 4 ns, so the quarter step is never 0
      */
     public Aimd(Direction direction, long initialGNs, long targetNs, long gMinNs, long gMaxNs, long stepNs) {
-        if (gMinNs <= 0 || gMinNs > initialGNs || initialGNs > gMaxNs || targetNs <= 0 || stepNs < 4) {
+        this(direction, initialGNs, targetNs, gMinNs, gMaxNs, stepNs, 0);
+    }
+
+    /** @param workers number of workers; needed (positive) only by {@link Direction#QUEUE}, which ignores the target */
+    public Aimd(Direction direction, long initialGNs, long targetNs, long gMinNs, long gMaxNs, long stepNs, int workers) {
+        if (gMinNs <= 0 || gMinNs > initialGNs || initialGNs > gMaxNs || targetNs <= 0 || stepNs < 4
+                || (direction == Direction.QUEUE && workers <= 0)) {
             throw new IllegalArgumentException("Invalid AIMD parameters: g=" + initialGNs + " target=" + targetNs
                     + " gMin=" + gMinNs + " gMax=" + gMaxNs + " step=" + stepNs);
         }
@@ -48,6 +60,7 @@ public final class Aimd implements Policy {
         this.gMinNs = gMinNs;
         this.gMaxNs = gMaxNs;
         this.stepNs = stepNs;
+        this.workers = workers;
     }
 
     @Override
@@ -76,6 +89,8 @@ public final class Aimd implements Policy {
             case REVERSED -> congested || growing ? Math.min(gMaxNs, 2 * g) : Math.max(gMinNs, g - stepNs);
             case ORIGINAL -> congested ? Math.max(gMinNs, g / 2)
                     : Math.min(gMaxNs, g + (highOverhead(w) ? stepNs : stepNs / 4));
+            case QUEUE -> w.queueLength() > workers || w.dropped() > 0
+                    ? Math.min(gMaxNs, 2 * g) : Math.max(gMinNs, g - stepNs);
         };
         lastQueueLength = w.queueLength();
     }

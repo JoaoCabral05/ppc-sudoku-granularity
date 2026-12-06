@@ -42,7 +42,7 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
                     + " interval=" + intervalMs);
         }
         // Record fields are assigned after this body, so validate through the parameters.
-        policyFor(policy, gNs, aimd);
+        policyFor(policy, gNs, aimd, workers);
         orderFor(order);
         mixFor(mix, warmUpSeconds, measureSeconds);
     }
@@ -71,14 +71,15 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
     }
 
     public Policy newPolicy() {
-        return policyFor(policy, gNs, aimd);
+        return policyFor(policy, gNs, aimd, workers);
     }
 
-    private static Policy policyFor(String policy, long gNs, AimdParams a) {
+    private static Policy policyFor(String policy, long gNs, AimdParams a, int workers) {
         return switch (policy) {
             case "fixedG" -> new FixedG(gNs);
             case "neverSplit" -> new NeverSplit(gNs);
-            case "aimd" -> new Aimd(directionFor(a.direction()), gNs, a.targetNs(), a.gMinNs(), a.gMaxNs(), a.stepNs());
+            case "aimd" -> new Aimd(directionFor(a.direction()), gNs, a.targetNs(), a.gMinNs(), a.gMaxNs(), a.stepNs(),
+                    workers);
             default -> throw new IllegalArgumentException("Unknown policy: " + policy);
         };
     }
@@ -87,6 +88,7 @@ public record RunConfig(String policy, long gNs, int workers, double rate, Strin
         return switch (direction) {
             case "reversed" -> Aimd.Direction.REVERSED;
             case "original" -> Aimd.Direction.ORIGINAL;
+            case "queue" -> Aimd.Direction.QUEUE;
             default -> throw new IllegalArgumentException("Unknown direction: " + direction);
         };
     }
