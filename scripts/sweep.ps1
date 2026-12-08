@@ -51,7 +51,7 @@ $Gs = Expand $Gs; $Mixes = Expand $Mixes; $Rates = Expand $Rates; $Workers = Exp
 $Directions = Expand $Directions
 if ($Policy -eq "aimd") {
     # Checked here so a missing target fails at once, not after the build and the first run.
-    if ($Target -le 0) { throw "-Policy aimd needs -Target (window p99 in ns, D28: 2x the p99 of the best fixed G)" }
+    if ($Target -le 0) { throw "-Policy aimd needs -Target (window p99 in ns: 2x the p99 of the best fixed G)" }
     if ($GMin -le 0 -or $Step -lt 4) { throw "-GMin must be positive and -Step at least 4 ns" }
     $outside = @($Gs | Where-Object { [long]$_ -lt $GMin -or [long]$_ -gt $GMax })
     if ($outside) { throw "Starting G outside [-GMin, -GMax] = [$GMin, $GMax]: $($outside -join ', ') (give -Gs)" }
