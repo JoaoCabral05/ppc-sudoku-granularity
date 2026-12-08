@@ -146,7 +146,7 @@ public final class ExperimentRunner {
 
     private static String timelineRow(Controller.Tick t) {
         MetricsSnapshot s = t.snapshot();
-        StringBuilder sb = new StringBuilder(fmt(s.tNs() / 1e9)).append(',').append(t.gNs()).append(',')
+        StringBuilder sb = new StringBuilder(String.format(Locale.ROOT, "%.3f", s.tNs() / 1e9)).append(',').append(t.gNs()).append(',')
                 .append(s.queueLength()).append(',').append(s.partsWaiting()).append(',').append(s.dropped())
                 .append(',').append(s.completed()).append(',').append(s.completed() == 0 ? "" : us(s.p99Ns()));
         for (DifficultyClass c : DifficultyClass.values()) {
