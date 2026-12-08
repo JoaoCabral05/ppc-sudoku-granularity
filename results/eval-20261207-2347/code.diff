@@ -1,0 +1,320 @@
+diff --git a/scripts/paper-runs.ps1 b/scripts/paper-runs.ps1
+index e5a3395..07b9616 100644
+--- a/scripts/paper-runs.ps1
++++ b/scripts/paper-runs.ps1
+@@ -1,54 +1,99 @@
+ <#
+ .SYNOPSIS
+-Reruns the experiments of the paper: the pilot, the main grid or the evaluation of the AIMD queue direction.
++Reruns the experiments of the paper: the pilot, the main grid, the evaluation of the AIMD queue direction or the overload burst.
+ 
+ .DESCRIPTION
+-Each set calls sweep.ps1, then moves the results to results\<set> together with the commit (HEAD.txt) and any
+-uncommitted change (code.diff) they were run with, as results\pilot-0612, results\main-0612 and results\eval-v2. A set takes about 10 min (pilot), 6.5 h (main) and 1.5 h (eval) on the measurement PC.
++Each set calls sweep.ps1, then moves the results to a new folder results\<set>-<start time>, together with the commit
++(HEAD.txt) and any uncommitted change (code.diff) they were run with. Both are saved before the first run, and the
++set stops if the code changes before it ends. The others run seed by seed, every policy within each seed, so a slow
++drift of the machine does not line up with one policy. An interrupted set, or one with failed runs, is resumed by the
++same command. Takes about 30 min (pilot), 6 h (main), 1.5 h (eval) and 2.5 h (overload) on the measurement PC.
+ 
+ .EXAMPLE
+ powershell -ExecutionPolicy Bypass -File scripts\paper-runs.ps1 -Set main
+ #>
+-param([Parameter(Mandatory)] [ValidateSet("pilot", "main", "eval")] [string] $Set)
++param(
++    [Parameter(Mandatory)] [ValidateSet("pilot", "main", "eval", "overload")] [string] $Set,
++    # AIMD target p99 in ns: 2x the best fixed p99 of the pilot.
++    [long] $Target = 9000000
++)
+ $ErrorActionPreference = "Stop"
+ Set-Location (Split-Path -Parent $PSScriptRoot)
+-$s = "scripts\sweep.ps1"
+-# The AIMD settings of every set: start G 1 ms, target 9 ms (2x the best fixed p99 of the pilot, D28), G in [20 us, 10 ms].
+-$aimd = @("-Gs", "1000000", "-Target", "9000000", "-GMin", "20000", "-GMax", "10000000", "-Step", "100000")
++# The AIMD settings of every set: start G 1 ms, G in [20 us, 10 ms].
++$aimd = @("-Policy", "aimd", "-Gs", "1000000", "-Target", "$Target", "-GMin", "20000", "-GMax", "10000000", "-Step", "100000")
++$failed = 0
+ 
++function Get-Code([string] $diffFile) {
++    if (git ls-files --others --exclude-standard src pom.xml) { throw "Untracked files in src would be missing from code.diff: git add them first" }
++    git diff HEAD --output="$diffFile" -- src scripts pom.xml
++    if ($LASTEXITCODE -ne 0) { throw "git diff failed" }
++    "$(git rev-parse HEAD) $((Get-FileHash $diffFile).Hash)"
++}
+ function Sweep([string[]] $arguments) {
+-    & powershell -NoProfile -ExecutionPolicy Bypass -File $s @arguments
+-    # A failed run is logged and the sweep goes on; only a failure of the sweep itself stops the set.
+-    if ($LASTEXITCODE -ne 0) { Write-Warning "sweep exited with $LASTEXITCODE (see results\sweep.log and results\err)" }
++    if ((Get-Code "results\now.diff") -ne $script:code) { throw "The code changed since this set started: its runs would not be comparable" }
++    & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sweep.ps1 @arguments
++    # One failed run must not cost the rest of the night: go on, but do not save the set as finished.
++    if ($LASTEXITCODE -ne 0) { $script:failed++ }
+ }
+ function Save([string] $dir) {
++    if ($script:failed) { throw "$($script:failed) sweeps had failures (see results\sweep.log and results\err); run the same command again to retry them" }
+     New-Item -ItemType Directory -Force $dir | Out-Null
+-    git rev-parse HEAD | Set-Content -Encoding ascii "$dir\HEAD.txt"
+-    git diff --output="$dir\code.diff"
++    Copy-Item results\HEAD.txt, results\code.diff $dir
+     foreach ($f in "runs.csv", "sweep.log", "timeline", "config", "err") {
+         if (Test-Path "results\$f") { Move-Item "results\$f" $dir }
+     }
+ }
+ 
++# results\started.txt marks a set in progress: its name and target, then its folder.
++$marker = "results\started.txt"
++New-Item -ItemType Directory -Force results | Out-Null
++if (Test-Path $marker) {
++    $name, $dir = Get-Content $marker
++    if ($name -ne "$Set $Target") { throw "Another set is in progress ($name): finish it or move its files out of results first" }
++    $script:code = "$(Get-Content results\HEAD.txt) $((Get-FileHash results\code.diff).Hash)"
++} else {
++    foreach ($f in "runs.csv", "config", "timeline") { if (Test-Path "results\$f") { throw "results\$f is left from other runs: move it away first" } }
++    $dir = "results\$Set-$(Get-Date -Format yyyyMMdd-HHmm)"
++    $script:code = Get-Code "results\code.diff"
++    git rev-parse HEAD | Set-Content -Encoding ascii results\HEAD.txt
++    "$Set $Target", $dir | Set-Content -Encoding ascii $marker
++}
++
+ switch ($Set) {
+     "pilot" {
+-        Sweep @("-Policy", "fixedG", "-Mixes", "mixed", "-Seeds", "1,2,3"); Save "results\pilot-0612\fixedG-mixed"
+-        Sweep (@("-Policy", "aimd", "-Mixes", "mixed,burst", "-Seeds", "1,2", "-Directions", "reversed,original") + $aimd)
+-        Save "results\pilot-0612\aimd"
+-        Sweep @("-Policy", "fixedG", "-Gs", "50000,1000000,10000000", "-Mixes", "burst", "-Seeds", "1"); Save "results\pilot-0612\fixedG-burst"
++        if (-not (Test-Path "$dir\fixedG-mixed")) { Sweep @("-Policy", "fixedG", "-Mixes", "mixed", "-Seeds", "1,2,3"); Save "$dir\fixedG-mixed" }
++        if (-not (Test-Path "$dir\aimd")) { Sweep ($aimd + @("-Mixes", "mixed,burst", "-Seeds", "1,2", "-Directions", "reversed,original")); Save "$dir\aimd" }
++        Sweep @("-Policy", "fixedG", "-Gs", "50000,1000000,10000000", "-Mixes", "burst", "-Seeds", "1"); Save "$dir\fixedG-burst"
+     }
+     "main" {
+-        $seeds = "1,2,3,4,5,6,7,8,9,10"
+-        Sweep @("-Policy", "fixedG", "-Mixes", "easy,mixed,burst", "-Seeds", $seeds)
+-        Sweep @("-Policy", "neverSplit", "-Mixes", "mixed,burst", "-Seeds", $seeds)
+-        Sweep (@("-Policy", "aimd", "-Mixes", "easy,mixed,burst", "-Seeds", $seeds, "-Directions", "reversed,original") + $aimd)
+-        Save "results\main-0612"
++        foreach ($seed in 1..10) {
++            # The run order is shuffled differently for every seed.
++            $s = @("-Seeds", "$seed", "-OrderSeed", "$seed")
++            Sweep ($s + @("-Policy", "fixedG", "-Mixes", "easy,mixed,burst"))
++            Sweep ($s + @("-Policy", "neverSplit", "-Mixes", "mixed,burst"))
++            Sweep ($s + $aimd + @("-Mixes", "easy,mixed,burst", "-Directions", "reversed,original"))
++        }
++        Save $dir
+     }
+     "eval" {
+         # Fresh seeds, so the queue direction (designed after seeing seeds 1-10) is not judged on the same loads.
+-        $seeds = "11,12,13,14,15,16,17,18,19,20"
+-        Sweep @("-Policy", "fixedG", "-Gs", "100000,1000000,5000000", "-Mixes", "easy,mixed,burst", "-Seeds", $seeds)
+-        Sweep (@("-Policy", "aimd", "-Mixes", "easy,mixed,burst", "-Seeds", $seeds, "-Directions", "queue") + $aimd)
+-        Save "results\eval-v2"
++        foreach ($seed in 11..20) {
++            $s = @("-Seeds", "$seed", "-OrderSeed", "$seed")
++            Sweep ($s + @("-Policy", "fixedG", "-Gs", "100000,1000000,5000000", "-Mixes", "easy,mixed,burst"))
++            Sweep ($s + $aimd + @("-Mixes", "easy,mixed,burst", "-Directions", "queue"))
++        }
++        Save $dir
++    }
++    "overload" {
++        # 3000 req/s: the hard burst brings more work than the 8 workers can do, so a backlog builds up.
++        foreach ($seed in 21..30) {
++            $s = @("-Seeds", "$seed", "-OrderSeed", "$seed", "-Rates", "3000", "-Mixes", "burst")
++            Sweep ($s + @("-Policy", "fixedG"))
++            Sweep ($s + @("-Policy", "neverSplit"))
++            Sweep ($s + $aimd + @("-Directions", "reversed,original,queue"))
++        }
++        Save $dir
+     }
+ }
++Remove-Item $marker, results\HEAD.txt, results\code.diff, results\now.diff
++"saved in $dir"
+diff --git a/src/main/java/pt/ulisboa/fc/ppc/sudoku/experiment/ExperimentRunner.java b/src/main/java/pt/ulisboa/fc/ppc/sudoku/experiment/ExperimentRunner.java
+index c7faca3..485b7e3 100644
+--- a/src/main/java/pt/ulisboa/fc/ppc/sudoku/experiment/ExperimentRunner.java
++++ b/src/main/java/pt/ulisboa/fc/ppc/sudoku/experiment/ExperimentRunner.java
+@@ -146,7 +146,7 @@ public final class ExperimentRunner {
+ 
+     private static String timelineRow(Controller.Tick t) {
+         MetricsSnapshot s = t.snapshot();
+-        StringBuilder sb = new StringBuilder(fmt(s.tNs() / 1e9)).append(',').append(t.gNs()).append(',')
++        StringBuilder sb = new StringBuilder(String.format(Locale.ROOT, "%.3f", s.tNs() / 1e9)).append(',').append(t.gNs()).append(',')
+                 .append(s.queueLength()).append(',').append(s.partsWaiting()).append(',').append(s.dropped())
+                 .append(',').append(s.completed()).append(',').append(s.completed() == 0 ? "" : us(s.p99Ns()));
+         for (DifficultyClass c : DifficultyClass.values()) {
+diff --git a/src/main/java/pt/ulisboa/fc/ppc/sudoku/runtime/Engine.java b/src/main/java/pt/ulisboa/fc/ppc/sudoku/runtime/Engine.java
+index 8f341a1..04f06e4 100644
+--- a/src/main/java/pt/ulisboa/fc/ppc/sudoku/runtime/Engine.java
++++ b/src/main/java/pt/ulisboa/fc/ppc/sudoku/runtime/Engine.java
+@@ -45,16 +45,15 @@ public final class Engine {
+     public Engine(int workerCount, int queueCapacity, Policy policy, PartOrder order) {
+         this.queue = new ArrayBlockingQueue<>(queueCapacity);
+         this.latencies = new LatencyRecorder(workerCount);
++        AtomicInteger idle = new AtomicInteger();
+         for (int i = 0; i < workerCount; i++) {
+-            workers.add(new Worker(i, queue, parts, partsWaiting, workerCount, policy, order, latencies, completed));
++            workers.add(new Worker(i, queue, parts, partsWaiting, idle, workerCount, policy, order, latencies, completed));
+         }
+     }
+ 
+-    /** Queues a part of {@code r} as a split would; for tests that need a part waiting before the workers start. */
++    /** Queues a part of {@code r} as a split would; for tests. */
+     void addPart(Request r, Part p) {
+-        r.ctx().addParts(1);
+-        parts.addFirst(new SearchPart(r, p));
+-        partsWaiting.incrementAndGet();
++        workers.get(0).publish(r, p);
+     }
+ 
+     public void start() {
+diff --git a/src/main/java/pt/ulisboa/fc/ppc/sudoku/runtime/Worker.java b/src/main/java/pt/ulisboa/fc/ppc/sudoku/runtime/Worker.java
+index 0c5d41f..491f748 100644
+--- a/src/main/java/pt/ulisboa/fc/ppc/sudoku/runtime/Worker.java
++++ b/src/main/java/pt/ulisboa/fc/ppc/sudoku/runtime/Worker.java
+@@ -7,6 +7,7 @@ import pt.ulisboa.fc.ppc.sudoku.policy.CostEstimate;
+ import pt.ulisboa.fc.ppc.sudoku.policy.Policy;
+ import pt.ulisboa.fc.ppc.sudoku.solver.SolveControl;
+ import pt.ulisboa.fc.ppc.sudoku.solver.Solver.Outcome;
++import pt.ulisboa.fc.ppc.sudoku.solver.Solver.Part;
+ import pt.ulisboa.fc.ppc.sudoku.solver.Solver.Search;
+ 
+ import java.util.ArrayList;
+@@ -27,10 +28,14 @@ import java.util.concurrent.atomic.LongAdder;
+  */
+ final class Worker implements Runnable {
+ 
++    /** Wakes one worker that waits on the request queue, so it looks for parts; never executed. */
++    private static final Request WAKE = new Request(-1, null, 0, null, null);
++
+     private final int id;
+     private final BlockingQueue<Request> queue;
+     private final Deque<SearchPart> parts;
+     private final AtomicInteger partsWaiting;
++    private final AtomicInteger idle;   // workers waiting on the request queue
+     private final int workerCount;
+     private final Policy policy;
+     private final PartOrder order;
+@@ -56,12 +61,13 @@ final class Worker implements Runnable {
+     volatile long liveNodes;
+     volatile long liveWastedNodes;
+ 
+-    Worker(int id, BlockingQueue<Request> queue, Deque<SearchPart> parts, AtomicInteger partsWaiting, int workerCount,
+-           Policy policy, PartOrder order, LatencyRecorder latencies, LongAdder completed) {
++    Worker(int id, BlockingQueue<Request> queue, Deque<SearchPart> parts, AtomicInteger partsWaiting, AtomicInteger idle,
++           int workerCount, Policy policy, PartOrder order, LatencyRecorder latencies, LongAdder completed) {
+         this.id = id;
+         this.queue = queue;
+         this.parts = parts;
+         this.partsWaiting = partsWaiting;
++        this.idle = idle;
+         this.workerCount = workerCount;
+         this.policy = policy;
+         this.order = order;
+@@ -82,17 +88,18 @@ final class Worker implements Runnable {
+                     continue;
+                 }
+                 first = poll();
+-                if (first == null) {
+-                    continue;
+-                }
+                 // The wait for work is idle time, not the cost of taking work from the queue.
+                 t0 = System.nanoTime();
+             }
++            if (first == null || first == WAKE) {
++                continue;
++            }
+             batch.clear();
+             batch.add(first);
+             int n = policy.batchSize(cost);
+             if (n > 1) {
+                 queue.drainTo(batch, n - 1);
++                batch.removeIf(r -> r == WAKE);
+             }
+             long takeNs = System.nanoTime() - t0;
+             liveQueueNs += takeNs;
+@@ -132,15 +139,28 @@ final class Worker implements Runnable {
+     }
+ 
+     private Request poll() {
++        // Idle first, then look for parts; publish() does the opposite (part first, then idle). So either this
++        // worker sees the part or the publisher sees this worker: no part is left with everyone asleep.
++        idle.incrementAndGet();
+         try {
+-            // A bounded wait, so the worker notices stop() and new parts even when the queue stays empty.
+-            // shortcut: on Windows this 1 ms wait lasts ~15 ms and a new part does not wake it, so a part
+-            // can wait that long for an idle worker when no request arrives; wake idle workers on a split if the pilot shows it matters.
+-            return queue.poll(1, TimeUnit.MILLISECONDS);
++            // A bounded wait, so the worker notices stop() even when the queue stays empty.
++            return partsWaiting.get() > 0 ? null : queue.poll(1, TimeUnit.MILLISECONDS);
+         } catch (InterruptedException e) {
+             Thread.currentThread().interrupt();
+             running = false;
+             return null;
++        } finally {
++            idle.decrementAndGet();
++        }
++    }
++
++    /** Makes a part of {@code r} available to every worker and wakes an idle one, if any, to take it. */
++    void publish(Request r, Part p) {
++        r.ctx().addParts(1);                 // before publishing, so no one can see zero parts too early
++        partsWaiting.incrementAndGet();      // also before, so the count never goes below zero
++        parts.addFirst(new SearchPart(r, p));
++        if (idle.get() > 0) {
++            queue.offer(WAKE);               // a full queue has no idle workers, so a refusal loses nothing
+         }
+     }
+ 
+@@ -174,9 +194,7 @@ final class Worker implements Runnable {
+             return SolveControl.Decision.CONTINUE;
+         };
+         Outcome outcome = search.run(control, p -> {
+-            ctx.addParts(1);                 // before publishing, so no one can see zero parts too early
+-            parts.addFirst(new SearchPart(r, p));
+-            partsWaiting.incrementAndGet();
++            publish(r, p);
+             if (measured) {
+                 splits++;
+             }
+diff --git a/src/test/java/pt/ulisboa/fc/ppc/sudoku/runtime/EngineTest.java b/src/test/java/pt/ulisboa/fc/ppc/sudoku/runtime/EngineTest.java
+index 6857c91..8a79357 100644
+--- a/src/test/java/pt/ulisboa/fc/ppc/sudoku/runtime/EngineTest.java
++++ b/src/test/java/pt/ulisboa/fc/ppc/sudoku/runtime/EngineTest.java
+@@ -18,6 +18,7 @@ import pt.ulisboa.fc.ppc.sudoku.solver.Board;
+ import pt.ulisboa.fc.ppc.sudoku.solver.Solver;
+ 
+ import java.util.ArrayList;
++import java.util.Arrays;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.concurrent.CopyOnWriteArrayList;
+@@ -316,6 +317,31 @@ class EngineTest {
+         assertEquals(0, e.errors());
+     }
+ 
++    @Test
++    @Timeout(20)
++    void aNewPartWakesAnIdleWorker() throws InterruptedException {
++        // No request ever arrives, so without the wake-up a part waits for the end of a timed poll (1 to 15 ms).
++        Engine e = new Engine(4, 10, new FixedG(1_000_000));
++        e.start();
++        long[] waits = new long[51];
++        for (int i = 0; i < waits.length; i++) {
++            Thread.sleep(20);
++            Request r = Request.of(i, HARD, System.nanoTime(), new AnalysisTag(DifficultyClass.HARD, "test"));
++            r.ctx().trySolve(HARD);          // already solved, so taking the part only settles it
++            r.ctx().endPart();
++            long t0 = System.nanoTime();
++            e.addPart(r, new Solver.Part(Board.of(HARD), 2, 1));
++            while (r.ctx().outstandingParts() > 0) {
++                Thread.onSpinWait();
++            }
++            waits[i] = System.nanoTime() - t0;
++        }
++        e.shutdown();
++        Arrays.sort(waits);
++        assertTrue(waits[25] < 300_000, "median wait of a part: " + waits[25] / 1e3 + " us");
++        assertEquals(0, e.batches(), "a wake-up is not a request");
++    }
++
+     @Test
+     void partsFirstRunsTheWaitingPartBeforeTheNewRequest() throws InterruptedException {
+         assertEquals(List.of(1L, 0L), firstRun(PartOrder.PARTS_FIRST));

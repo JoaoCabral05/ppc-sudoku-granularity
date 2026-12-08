@@ -1,0 +1,16 @@
+policy=neverSplit
+g=50000
+workers=8
+rate=3000.0
+mix=burst
+warmup=10.0
+measure=30.0
+seed=22
+queue=10000
+interval=50
+order=parts
+direction=reversed
+target=0
+gmin=100000
+gmax=5000000
+step=100000

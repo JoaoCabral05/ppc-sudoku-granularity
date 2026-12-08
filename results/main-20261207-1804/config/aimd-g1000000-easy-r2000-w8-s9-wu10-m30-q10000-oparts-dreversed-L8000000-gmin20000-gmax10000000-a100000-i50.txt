@@ -1,0 +1,16 @@
+policy=aimd
+g=1000000
+workers=8
+rate=2000.0
+mix=easy
+warmup=10.0
+measure=30.0
+seed=9
+queue=10000
+interval=50
+order=parts
+direction=reversed
+target=8000000
+gmin=20000
+gmax=10000000
+step=100000

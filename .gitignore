@@ -7,11 +7,15 @@ __pycache__/
 analysis/out/
 results/*
 # Kept: the paper's run summaries; of the timelines, only the one in the G-over-time figure.
-!results/pilot-0612/
-!results/main-0612/
-!results/eval-v2/
+!results/pilot-20261207-1723/
+!results/main-20261207-1804/
+!results/eval-20261207-2347/
+!results/overload-20261208-0109/
+!results/jit-check-20261208/
+!results/noinline-20261208-1011/
+!results/overload-noinline-20261208-1445/
 results/**/timeline/*
-!results/eval-v2/timeline/aimd-g1000000-burst-r2000-w8-s11-wu10-m30-q10000-oparts-dqueue-L9000000-gmin20000-gmax10000000-a100000-i50.csv
+!results/eval-20261207-2347/timeline/aimd-g1000000-burst-r2000-w8-s11-wu10-m30-q10000-oparts-dqueue-L8000000-gmin20000-gmax10000000-a100000-i50.csv
 results/**/err/
 
 # IDE / OS
