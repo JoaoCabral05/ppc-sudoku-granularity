@@ -45,16 +45,15 @@ public final class Engine {
     public Engine(int workerCount, int queueCapacity, Policy policy, PartOrder order) {
         this.queue = new ArrayBlockingQueue<>(queueCapacity);
         this.latencies = new LatencyRecorder(workerCount);
+        AtomicInteger idle = new AtomicInteger();
         for (int i = 0; i < workerCount; i++) {
-            workers.add(new Worker(i, queue, parts, partsWaiting, workerCount, policy, order, latencies, completed));
+            workers.add(new Worker(i, queue, parts, partsWaiting, idle, workerCount, policy, order, latencies, completed));
         }
     }
 
-    /** Queues a part of {@code r} as a split would; for tests that need a part waiting before the workers start. */
+    /** Queues a part of {@code r} as a split would; for tests. */
     void addPart(Request r, Part p) {
-        r.ctx().addParts(1);
-        parts.addFirst(new SearchPart(r, p));
-        partsWaiting.incrementAndGet();
+        workers.get(0).publish(r, p);
     }
 
     public void start() {

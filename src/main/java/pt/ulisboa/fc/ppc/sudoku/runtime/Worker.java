@@ -7,6 +7,7 @@ import pt.ulisboa.fc.ppc.sudoku.policy.CostEstimate;
 import pt.ulisboa.fc.ppc.sudoku.policy.Policy;
 import pt.ulisboa.fc.ppc.sudoku.solver.SolveControl;
 import pt.ulisboa.fc.ppc.sudoku.solver.Solver.Outcome;
+import pt.ulisboa.fc.ppc.sudoku.solver.Solver.Part;
 import pt.ulisboa.fc.ppc.sudoku.solver.Solver.Search;
 
 import java.util.ArrayList;
@@ -27,10 +28,14 @@ import java.util.concurrent.atomic.LongAdder;
  */
 final class Worker implements Runnable {
 
+    /** Wakes one worker that waits on the request queue, so it looks for parts; never executed. */
+    private static final Request WAKE = new Request(-1, null, 0, null, null);
+
     private final int id;
     private final BlockingQueue<Request> queue;
     private final Deque<SearchPart> parts;
     private final AtomicInteger partsWaiting;
+    private final AtomicInteger idle;   // workers waiting on the request queue
     private final int workerCount;
     private final Policy policy;
     private final PartOrder order;
@@ -56,12 +61,13 @@ final class Worker implements Runnable {
     volatile long liveNodes;
     volatile long liveWastedNodes;
 
-    Worker(int id, BlockingQueue<Request> queue, Deque<SearchPart> parts, AtomicInteger partsWaiting, int workerCount,
-           Policy policy, PartOrder order, LatencyRecorder latencies, LongAdder completed) {
+    Worker(int id, BlockingQueue<Request> queue, Deque<SearchPart> parts, AtomicInteger partsWaiting, AtomicInteger idle,
+           int workerCount, Policy policy, PartOrder order, LatencyRecorder latencies, LongAdder completed) {
         this.id = id;
         this.queue = queue;
         this.parts = parts;
         this.partsWaiting = partsWaiting;
+        this.idle = idle;
         this.workerCount = workerCount;
         this.policy = policy;
         this.order = order;
@@ -82,17 +88,18 @@ final class Worker implements Runnable {
                     continue;
                 }
                 first = poll();
-                if (first == null) {
-                    continue;
-                }
                 // The wait for work is idle time, not the cost of taking work from the queue.
                 t0 = System.nanoTime();
+            }
+            if (first == null || first == WAKE) {
+                continue;
             }
             batch.clear();
             batch.add(first);
             int n = policy.batchSize(cost);
             if (n > 1) {
                 queue.drainTo(batch, n - 1);
+                batch.removeIf(r -> r == WAKE);
             }
             long takeNs = System.nanoTime() - t0;
             liveQueueNs += takeNs;
@@ -132,15 +139,28 @@ final class Worker implements Runnable {
     }
 
     private Request poll() {
+        // Idle first, then look for parts; publish() does the opposite (part first, then idle). So either this
+        // worker sees the part or the publisher sees this worker: no part is left with everyone asleep.
+        idle.incrementAndGet();
         try {
-            // A bounded wait, so the worker notices stop() and new parts even when the queue stays empty.
-            // shortcut: on Windows this 1 ms wait lasts ~15 ms and a new part does not wake it, so a part
-            // can wait that long for an idle worker when no request arrives; wake idle workers on a split if the pilot shows it matters.
-            return queue.poll(1, TimeUnit.MILLISECONDS);
+            // A bounded wait, so the worker notices stop() even when the queue stays empty.
+            return partsWaiting.get() > 0 ? null : queue.poll(1, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             running = false;
             return null;
+        } finally {
+            idle.decrementAndGet();
+        }
+    }
+
+    /** Makes a part of {@code r} available to every worker and wakes an idle one, if any, to take it. */
+    void publish(Request r, Part p) {
+        r.ctx().addParts(1);                 // before publishing, so no one can see zero parts too early
+        partsWaiting.incrementAndGet();      // also before, so the count never goes below zero
+        parts.addFirst(new SearchPart(r, p));
+        if (idle.get() > 0) {
+            queue.offer(WAKE);               // a full queue has no idle workers, so a refusal loses nothing
         }
     }
 
@@ -174,9 +194,7 @@ final class Worker implements Runnable {
             return SolveControl.Decision.CONTINUE;
         };
         Outcome outcome = search.run(control, p -> {
-            ctx.addParts(1);                 // before publishing, so no one can see zero parts too early
-            parts.addFirst(new SearchPart(r, p));
-            partsWaiting.incrementAndGet();
+            publish(r, p);
             if (measured) {
                 splits++;
             }

@@ -18,6 +18,7 @@ import pt.ulisboa.fc.ppc.sudoku.solver.Board;
 import pt.ulisboa.fc.ppc.sudoku.solver.Solver;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -314,6 +315,31 @@ class EngineTest {
         assertEquals(0, e.partsRun(), "a settled part is not a part that ran");
         assertEquals(0, e.wastedNodes());
         assertEquals(0, e.errors());
+    }
+
+    @Test
+    @Timeout(20)
+    void aNewPartWakesAnIdleWorker() throws InterruptedException {
+        // No request ever arrives, so without the wake-up a part waits for the end of a timed poll (1 to 15 ms).
+        Engine e = new Engine(4, 10, new FixedG(1_000_000));
+        e.start();
+        long[] waits = new long[51];
+        for (int i = 0; i < waits.length; i++) {
+            Thread.sleep(20);
+            Request r = Request.of(i, HARD, System.nanoTime(), new AnalysisTag(DifficultyClass.HARD, "test"));
+            r.ctx().trySolve(HARD);          // already solved, so taking the part only settles it
+            r.ctx().endPart();
+            long t0 = System.nanoTime();
+            e.addPart(r, new Solver.Part(Board.of(HARD), 2, 1));
+            while (r.ctx().outstandingParts() > 0) {
+                Thread.onSpinWait();
+            }
+            waits[i] = System.nanoTime() - t0;
+        }
+        e.shutdown();
+        Arrays.sort(waits);
+        assertTrue(waits[25] < 300_000, "median wait of a part: " + waits[25] / 1e3 + " us");
+        assertEquals(0, e.batches(), "a wake-up is not a request");
     }
 
     @Test
